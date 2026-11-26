@@ -5,8 +5,17 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { nodeProjectFiles } from '../src/cli/node-project-files.js';
+import { nodeRuntime } from '../src/cli/node-runtime.js';
 import { openProject, saveDraft } from '../src/tools/project/project.js';
 import { createRuntime } from '../src/tools/model/runtime.js';
+
+test('the independent Node runtime compiles and rebuilds a project model', async (t) => {
+  const files = nodeProjectFiles(fileURLToPath(new URL('../demos/canopy-study/', import.meta.url)));
+  const runtime = nodeRuntime(await openProject(files));
+  t.after(() => runtime.close());
+  const result = await runtime.rebuild('canopy', { dependencies: true });
+  assert.equal(result.records.length, 4);
+});
 
 test('preview reuses accepted native work and cancellation or edits cannot replace it', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'archbook-lifecycle-'));
