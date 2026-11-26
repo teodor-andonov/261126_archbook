@@ -10,11 +10,15 @@ import { createWorkspace } from './docking/layout.js';
 import { button, el, field, iconButton, input, select } from './dom.js';
 import { panelDefinitions } from './panels.js';
 import { canvasBytes, currentView, newPage, newView, renderPage } from './presentation.js';
-import { skillFiles } from './project-skill.js';
+import { projectSkillFiles } from './project-skill.js';
 import { objectKey } from './scene.js';
 import { draftChanged, pageDraft, pageElement } from './page-drafts.js';
 import { selectedObjects, selectedPage } from './selection.js';
 
+const runtimeBase = import.meta.env.PROD ? location.href : 'https://teodor-andonov.github.io/261126_archbook/';
+const runtimeUrl = new URL('./downloads/archbook-runtime-' + __ARCHBOOK_VERSION__ + '.zip', runtimeBase).href;
+const skillFiles = projectSkillFiles(__ARCHBOOK_VERSION__, runtimeUrl);
+const demoBase = './demos/canopy-study/';
 const context = createContext();
 const { state } = context;
 const commands = createCommands();
@@ -268,9 +272,11 @@ add('project.sample', 'Copy sample project to an empty folder', async () => {
   if (!handle) return;
   const files = browserProjectFiles(handle);
   if ((await files.list('.')).length) throw new Error('Choose an empty folder for the sample project.');
-  const manifest = await fetch('./sample/manifest.json').then((response) => response.json());
+  const manifestResponse = await fetch(demoBase + 'manifest.json');
+  if (!manifestResponse.ok) throw new Error('Could not load the sample project.');
+  const manifest = await manifestResponse.json();
   for (const path of manifest) {
-    const response = await fetch('./sample/' + path);
+    const response = await fetch(demoBase + path);
     if (!response.ok) throw new Error('Could not copy the sample file ' + path);
     await files.write(path, await response.arrayBuffer());
   }

@@ -2,9 +2,9 @@
 
 ## Start the app
 
-Run **Launch Archbook.cmd** in the extracted Windows review folder and keep the launcher open. It serves the packaged app at **http://localhost:4173/**. Use desktop Chrome or Edge. Install Archbook from the browser's app menu if you want a standalone window.
+Open [Archbook on GitHub Pages](https://teodor-andonov.github.io/261126_archbook/) in desktop Chrome or Edge. To try a local build, run `npm run build` and `npm run preview` and open `http://127.0.0.1:4387/`. Install Archbook from the browser's app menu if you want a standalone window.
 
-Choose **Open project** and select **Canopy Study** beside the launcher. Alternatively, **Copy sample project to an empty folder** in Commands creates a separate working copy. Press **Ctrl+Shift+P** to find commands and panels. Hover over the icon buttons for their names. Use **Editor** in the top strip, then **Open file**, or double-click models/canopy/main.js in Project Explorer. Right-click an Explorer entry for move, duplicate or delete. Hover over a panel tab for its close button.
+Choose **Copy sample project to an empty folder** in Commands to create a separate working copy of Canopy Study. Press **Ctrl+Shift+P** to find commands and panels. Hover over the icon buttons for their names. Use **Editor** in the top strip, then **Open file**, or double-click `models/canopy/main.js` in Project Explorer. Right-click an Explorer entry for move, duplicate or delete. Hover over a panel tab for its close button.
 
 ## Walk through the sample
 
@@ -19,7 +19,9 @@ The review fixture uses millimetres and Z-up. Project-specific Arena algorithms 
 
 ## Independent execution
 
-Extract **Archbook Runtime.zip** directly into the project's `.archbook/runtime/` so that `.archbook/runtime/runtime.json` exists. Use Node 22.18 or newer. On Windows the runner looks for Chrome and Edge at common install locations. Point `ARCHBOOK_CHROMIUM` at a different executable if needed.
+Open the runtime download link in your project's `.agents/skills/archbook/SKILL.md`. Extract the versioned ZIP directly into the project's `.archbook/runtime/` so that `.archbook/runtime/runtime.json` exists. For projects created in local preview, keep the preview server running while downloading or use the ZIP from `dist/downloads/`.
+
+Use Node 22.18 or newer. Visual exports require Chromium. On Windows the runner checks common Chrome and Edge install locations. Set `ARCHBOOK_CHROMIUM` to a browser executable or run `node .archbook/runtime/node_modules/playwright/cli.js install chromium`.
 
 From the project folder in PowerShell:
 

@@ -1,0 +1,50 @@
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - name: Include OpenCascade corresponding source
+        run: |
+          mkdir -p dist/notices/source
+          curl --fail --silent --show-error --location --retry 3 https://codeload.github.com/sgenoud/replicad/tar.gz/5e4ad9bb5a35bb9ae0571e91c25fa1897ba0570c -o dist/notices/source/replicad-1.2.1.tar.gz
+          curl --fail --silent --show-error --location --retry 3 https://codeload.github.com/taucad/opencascade.js/tar.gz/341fa789f49ce73db76a0209d89ae518cc64a52d -o dist/notices/source/opencascade-js-3.1.0.tar.gz
+          curl --fail --silent --show-error --location --retry 3 https://codeload.github.com/Open-Cascade-SAS/OCCT/tar.gz/b8f597c677811d1f9f4d8a97f5ae2825c0353a42 -o dist/notices/source/occt-8.0.1.tar.gz
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: dist
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@v5
+      - uses: actions/deploy-pages@v4
+        id: deployment

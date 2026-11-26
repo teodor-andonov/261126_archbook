@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "type": "view",
+  "id": "overview",
+  "name": "Canopy overview",
+  "models": [
+    "frame",
+    "canopy"
+  ],
+  "camera": {
+    "projection": "perspective",
+    "position": [
+      358,
+      -358,
+      285
+    ],
+    "target": [
+      100,
+      75,
+      0
+    ],
+    "verticalSize": 235
+  },
+  "style": {
+    "background": "#f3f4f0",
+    "surface": "#bfc8bd",
+    "edge": "#34443c",
+    "edges": true,
+    "opacity": 1
+  },
+  "analysis": {
+    "attribute": "finish",
+    "categories": {
+      "anodised": "#8faaa0",
+      "painted": "#cf7755"
+    },
+    "legend": true
+  },
+  "annotations": [
+    {
+      "type": "label",
+      "object": {
+        "modelId": "canopy",
+        "id": "support-2"
+      },
+      "text": "Support 2"
+    },
+    {
+      "type": "line",
+      "from": [
+        5,
+        0,
+        0
+      ],
+      "to": [
+        5,
+        150,
+        0
+      ],
+      "color": "#ad5a38"
+    }
+  ]
+}

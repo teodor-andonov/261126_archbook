@@ -1,5 +1,7 @@
 # Archbook 01 implementation and verification
 
+This is a record of the original local prototype. See the [README](../README.md) for current commands and deployment.
+
 The review target is the locally packaged browser application and its independent runtime, exercised by a small synthetic canopy study. The workshop [Application Definition](archbook-application-definition.md) and [prototype brief](archbook-01-prototype-brief.md) remain historical source documents. The agreed prototype uses exact STEP with a JSON sidecar and browser-generated 3DM with attributes. Real Arena work, USD-BRep and hosted publication are later cycles.
 
 ## Implementation

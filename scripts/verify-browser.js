@@ -30,11 +30,31 @@ try {
       throw new Error('Expected status ' + pattern + ', received: ' + await status.textContent(), { cause: error });
     }
   }
+  async function verifySkill(directory = null) {
+    const files = await page.evaluate(async (directory) => {
+      const root = await navigator.storage.getDirectory();
+      const project = directory ? await root.getDirectoryHandle(directory) : root;
+      const agents = await project.getDirectoryHandle('.agents');
+      const skills = await agents.getDirectoryHandle('skills');
+      const archbook = await skills.getDirectoryHandle('archbook');
+      async function read(folder, name) {
+        return (await (await folder.getFileHandle(name)).getFile()).text();
+      }
+      return { guidance: await read(project, 'AGENTS.md'), skill: await read(archbook, 'SKILL.md') };
+    }, directory);
+    assert.match(files.guidance, /\.agents\/skills\/archbook\/SKILL\.md/);
+    const url = files.skill.match(/\]\((https?:\/\/[^)]+\/downloads\/archbook-runtime-[^/)]+\.zip)\)/)?.[1];
+    assert(url, 'Expected a versioned runtime download URL');
+    assert.equal(new URL(url).origin, new URL(page.url()).origin);
+    assert((await page.request.head(url)).ok(), 'Runtime download is available');
+    return url;
+  }
   await command('Popup Inspector');
   assert.equal(await popup.getByRole('heading').textContent(), 'Inspector');
   await page.keyboard.press('Escape');
   await command('Copy sample project to an empty folder');
   await waitStatus(/Opened Canopy Study/);
+  const runtimeUrl = await verifySkill();
   await page.locator('#show-editor').click();
   const editor = page.locator('[data-panel=editor]');
   await editor.getByRole('button', { name: 'Open file', exact: true }).waitFor();
@@ -138,10 +158,22 @@ try {
     await writeFile(artifact + '/' + file, bytes);
   }
   await page.evaluate(() => navigator.serviceWorker.ready);
+  assert.equal(await page.evaluate(async (url) => Boolean(await caches.match(url)), runtimeUrl), false);
   await context.setOffline(true);
   await page.reload();
   await page.locator('#show-commands').waitFor();
-  console.log('Browser CAD, linked page exports and offline shell verified using Chromium filesystem handles.');
+  await context.setOffline(false);
+  await page.evaluate(() => {
+    window.showDirectoryPicker = async () => {
+      const root = await navigator.storage.getDirectory();
+      return root.getDirectoryHandle('empty-project', { create: true });
+    };
+  });
+  await command('Create project folder');
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  await waitStatus(/Opened empty-project/);
+  assert.equal(await verifySkill('empty-project'), runtimeUrl);
+  console.log('Browser CAD, exports, offline shell and project skill verified using Chromium filesystem handles.');
 } finally {
   await browser.close();
 }

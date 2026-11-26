@@ -4,7 +4,8 @@ import { rhinoModule } from '../src/tools/model/engines.js';
 import { nodeProjectFiles } from '../src/cli/node-project-files.js';
 import { writeJSON } from '../src/tools/project/files.js';
 
-const root = process.argv[2] ?? 'examples/review';
+const root = process.argv[2];
+if (!root) throw new Error('Usage: node scripts/generate-fixture.js <demo-folder>');
 const files = nodeProjectFiles(root);
 const points = [0, 100, 200].map((x, i) => [0, 150].map((y) => [x, y, i === 1 ? 22 : 0]));
 const shell = cad.nurbsSurface(points);

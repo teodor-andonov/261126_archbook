@@ -11,7 +11,7 @@ import { createRuntime } from '../src/tools/model/runtime.js';
 test('preview reuses accepted native work and cancellation or edits cannot replace it', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'archbook-lifecycle-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  await cp(new URL('../examples/review/', import.meta.url), root, { recursive: true });
+  await cp(new URL('../demos/canopy-study/', import.meta.url), root, { recursive: true });
   const files = nodeProjectFiles(root);
   const project = await openProject(files);
   let counter = 0;
@@ -48,7 +48,7 @@ test('preview reuses accepted native work and cancellation or edits cannot repla
 });
 
 test('cancelling a dependency build stops the active child before the target starts', async (t) => {
-  const files = nodeProjectFiles(fileURLToPath(new URL('../examples/review/', import.meta.url)));
+  const files = nodeProjectFiles(fileURLToPath(new URL('../demos/canopy-study/', import.meta.url)));
   const project = await openProject(files);
   let counter = 0;
   let unblock;

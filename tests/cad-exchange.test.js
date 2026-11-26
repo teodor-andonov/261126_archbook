@@ -4,7 +4,7 @@ import test from 'node:test';
 import { modelEngine, rhinoModule } from '../src/tools/model/engines.js';
 import { exportRhino } from '../src/tools/model/rhino-export.js';
 
-const sourceFolder = new URL('../examples/review/models/reference/', import.meta.url);
+const sourceFolder = new URL('../demos/canopy-study/models/reference/', import.meta.url);
 const coordinates = (point) => [point.X, point.Y, point.Z];
 const distance = (a, b) => Math.hypot(...coordinates(a).map((value, index) => value - coordinates(b)[index]));
 
