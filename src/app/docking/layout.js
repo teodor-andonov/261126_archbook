@@ -1,26 +1,31 @@
-import { Box, CodeXml, Command, FileText, FolderTree, Layers3, PanelRight, ScanLine, SlidersHorizontal, Terminal, X } from 'lucide';
+import { Box, CodeXml, Command, Ellipsis, FileText, FolderTree, Layers3, Maximize, Minimize, PanelRight, Plus, ScanLine, SlidersHorizontal, Terminal, X } from 'lucide';
 import { el, icon, iconButton } from '../dom.js';
+import { showMenu } from '../context-menu.js';
 import {
   PANEL_IDS, defaultLayout, isValidLayout, findStack, stackContaining,
-  movePanel, allStacks, revealPanel, closePanel,
+  movePanel, allStacks, revealPanel, closePanel, reorderTab,
 } from "./layout-core.js";
 import { zoneAt, gapInsertion } from "./dock-target.js";
 
-const LABELS = {
-  project: "Project Explorer", objects: "Object Explorer", viewer: "Viewer", inspector: "Inspector",
-  editor: "Editor", model: "Model Controls", view: "View Editor", page: "Page Editor",
+export const PANEL_LABELS = {
+  project: "Project Explorer", objects: "Object Explorer", viewer: "Model Editor", inspector: "Inspector",
+  editor: "Text Editor", model: "Parametric Models", view: "View Editor", page: "Page Editor",
   console: "Console", commands: "Commands",
 };
-const GLYPHS = {
+export const PANEL_ICONS = {
   project: FolderTree, objects: Layers3, viewer: Box, inspector: PanelRight, editor: CodeXml,
   model: SlidersHorizontal, view: ScanLine, page: FileText, console: Terminal, commands: Command,
 };
 const STORAGE_KEY = 'archbook:layout-v1';
 const editable = target => target?.closest?.("input, textarea, select, [contenteditable='true'], .cm-editor");
 
-export function createWorkspace(host, panels, onFocus = () => {}) {
+export function createWorkspace(host, panels, onFocus, onOpen) {
   let layout;
-  try { const saved = JSON.parse(localStorage.getItem(STORAGE_KEY)); layout = isValidLayout(saved) ? saved : defaultLayout(); }
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    const candidate = saved === null ? undefined : JSON.parse(saved);
+    layout = isValidLayout(candidate) ? candidate : defaultLayout();
+  }
   catch { layout = defaultLayout(); }
   let focusedId = stackContaining(layout, "viewer")?.id || allStacks(layout)[0]?.id;
   let maximizedId = null;
@@ -44,12 +49,13 @@ export function createWorkspace(host, panels, onFocus = () => {}) {
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(layout)); } catch {}
   }
   function focus(id) {
-    if (!findStack(layout, id)) return;
+    const stack = findStack(layout, id);
+    if (!stack && layout) return;
     focusedId = id;
     host.querySelectorAll(".dock-stack").forEach(node => {
       node.classList.toggle("focused", node.dataset.stack === focusedId);
     });
-    onFocus(findStack(layout, focusedId));
+    onFocus(stack);
   }
   function renderNode(node) {
     if (node.kind === "split") {
@@ -104,23 +110,23 @@ export function createWorkspace(host, panels, onFocus = () => {}) {
     }
     const root = el("section", "dock-stack");
     root.dataset.stack = node.id;
-    root.setAttribute("aria-label", "Panel box");
+    root.setAttribute("aria-label", "Panel group");
     root.addEventListener("pointerdown", () => focus(node.id));
     root.addEventListener("focusin", () => focus(node.id));
     const header = el("div", "dock-head");
     header.tabIndex = -1;
     const tabs = el("div", "dock-tabs");
     tabs.setAttribute("role", "tablist");
-    for (const panel of node.tabs) {
+    for (const [index, panel] of node.tabs.entries()) {
       const tab = el('div', 'dock-tab-item');
       tab.setAttribute('role', 'presentation');
       const button = el('button', 'dock-tab' + (node.active === panel ? ' active' : ''));
-      button.append(icon(GLYPHS[panel]), el('span', 'dock-tab-label', LABELS[panel]));
+      button.append(icon(PANEL_ICONS[panel]), el('span', 'dock-tab-label', PANEL_LABELS[panel]));
       button.type = "button";
       button.draggable = true;
       button.setAttribute("role", "tab");
       button.setAttribute("aria-selected", String(node.active === panel));
-      button.title = LABELS[panel] + " · Drag to move";
+      button.title = PANEL_LABELS[panel] + " · Drag to move";
       button.addEventListener("click", () => {
         updateTab(node.id, panel);
         button.focus({ preventScroll: true });
@@ -137,11 +143,15 @@ export function createWorkspace(host, panels, onFocus = () => {}) {
         document.body.classList.remove("dragging-panel");
       });
       button.addEventListener('keydown', (event) => {
-        if (event.key !== 'Delete') return;
-        event.preventDefault();
-        closeTab(panel, node.id);
+        if (event.key === 'Delete') {
+          event.preventDefault();
+          closeTab(panel, node.id);
+        } else if (event.altKey && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
+          event.preventDefault();
+          reorder(panel, node.id, event.key === 'ArrowLeft' ? Math.max(0, index - 1) : index + 2, true);
+        }
       });
-      const close = iconButton(X, 'Close ' + LABELS[panel], () => closeTab(panel, node.id), 'dock-tab-close');
+      const close = iconButton(X, 'Close ' + PANEL_LABELS[panel], () => closeTab(panel, node.id), 'dock-tab-close');
       close.tabIndex = -1;
       tab.append(button, close);
       tabs.append(tab);
@@ -151,7 +161,22 @@ export function createWorkspace(host, panels, onFocus = () => {}) {
       focus(node.id);
       toggleMaximize();
     });
-    header.append(tabs);
+    const menu = iconButton(Ellipsis, 'Panel group actions', (event) => {
+      const trigger = event.currentTarget;
+      const maximized = maximizedId === node.id;
+      focus(node.id);
+      showMenu(trigger, [
+        { label: maximized ? 'Restore' : 'Maximise', glyph: maximized ? Minimize : Maximize, action: () => { toggleMaximize(); trigger.focus(); } },
+        { label: 'Open Panel', glyph: Plus, action: () => onOpen(node.id) },
+        { label: 'Close Group', glyph: X, action: () => {
+          for (const panel of node.tabs) layout = closePanel(layout, panel);
+          persist(); render();
+          host.querySelector('.dock-stack.focused .dock-tab.active')?.focus();
+        } },
+      ]);
+    }, 'dock-group-action');
+    menu.setAttribute('aria-haspopup', 'menu');
+    header.append(tabs, menu);
 
     const content = el("div", "dock-content");
     content.append(panels[node.active]);
@@ -160,19 +185,30 @@ export function createWorkspace(host, panels, onFocus = () => {}) {
       event.preventDefault();
       event.stopPropagation();
       event.dataTransfer.dropEffect = "move";
+      if (tabs.contains(event.target)) {
+        const items = [...tabs.children];
+        const index = items.findIndex((item) => {
+          const bounds = item.getBoundingClientRect();
+          return event.clientX < bounds.left + bounds.width / 2;
+        });
+        const insertion = index < 0 ? items.length : index;
+        highlight(items[insertion] ?? items.at(-1), index < 0 ? 'after' : 'before');
+        return { insertion };
+      }
       const zone = zoneAt(root.getBoundingClientRect(), event.clientX, event.clientY);
       highlight(root, zone);
-      return zone;
+      return { zone };
     };
     root.addEventListener("dragover", accept, true);
     root.addEventListener("drop", event => {
       if (!draggingPanel) return;
-      const zone = accept(event);
+      const { zone, insertion } = accept(event);
       const moved = draggingPanel;
       draggingPanel = null;
       clearHighlight();
       document.body.classList.remove("dragging-panel");
-      dock(moved, node.id, zone);
+      if (insertion === undefined) dock(moved, node.id, zone);
+      else reorder(moved, node.id, insertion);
     }, true);
     root.append(header, content);
     return root;
@@ -193,6 +229,14 @@ export function createWorkspace(host, panels, onFocus = () => {}) {
       if (maximizedId) maximizedId = null;
       persist(); render();
     }
+  }
+  function reorder(panel, stackId, index, keyboard = false) {
+    const before = layout;
+    layout = reorderTab(layout, panel, stackId, index);
+    if (before === layout) return;
+    focusedId = stackId;
+    persist(); render();
+    if (keyboard) host.querySelectorAll('.dock-stack.focused .dock-tab')[findStack(layout, stackId).tabs.indexOf(panel)]?.focus();
   }
   function syncPresentation() {
     host.classList.toggle("is-maximized", Boolean(maximizedId));
@@ -226,21 +270,22 @@ export function createWorkspace(host, panels, onFocus = () => {}) {
     maximizedId = maximizedId === focusedId ? null : focusedId;
     syncPresentation();
   }
-  function activate(panel, preferredPanel, zone) {
+  function activate(panel, stackId = focusedId) {
     const target = stackContaining(layout, panel);
     if (!target) {
-      const preferred = preferredPanel && stackContaining(layout, preferredPanel)?.id;
-      layout = revealPanel(layout, panel, preferred || focusedId, zone);
+      layout = revealPanel(layout, panel, stackId);
       focusedId = stackContaining(layout, panel)?.id;
-      maximizedId = null;
       persist(); render();
-      return;
+    } else {
+      if (maximizedId && maximizedId !== target.id) {
+        maximizedId = null;
+        syncPresentation();
+      }
+      updateTab(target.id, panel);
     }
-    if (maximizedId && maximizedId !== target.id) {
-      maximizedId = null;
-      syncPresentation();
+    if (!host.querySelector('.dock-stack.focused .dock-content')?.contains(document.activeElement)) {
+      host.querySelector('.dock-stack.focused .dock-tab.active')?.focus({ preventScroll: true });
     }
-    updateTab(target.id, panel);
   }
   function remove(panel) {
     layout = closePanel(layout, panel);
@@ -260,11 +305,11 @@ export function createWorkspace(host, panels, onFocus = () => {}) {
   document.addEventListener("keydown", event => {
     if (event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey) return;
     if (document.querySelector("dialog[open], .context-menu:popover-open") || editable(event.target) || event.isComposing) return;
-    if (event.key === "Tab" && (!event.target.closest?.("button, a") || event.target.closest?.(".dock-tab"))) {
+    if (["ArrowLeft", "ArrowRight"].includes(event.key) && event.target.closest?.(".dock-tab")) {
       const stack = findStack(layout, focusedId);
       if (stack && stack.tabs.length > 1) {
         event.preventDefault();
-        const next = (stack.tabs.indexOf(stack.active) + (event.shiftKey ? -1 : 1) + stack.tabs.length) % stack.tabs.length;
+        const next = (stack.tabs.indexOf(stack.active) + (event.key === "ArrowLeft" ? -1 : 1) + stack.tabs.length) % stack.tabs.length;
         updateTab(focusedId, stack.tabs[next]);
         host.querySelector(".dock-stack.focused .dock-tab.active")?.focus({ preventScroll: true });
       }
@@ -284,6 +329,7 @@ export function createWorkspace(host, panels, onFocus = () => {}) {
   return {
     reset, activate, dock, toggleMaximize, remove,
     get focusedPanel() { return findStack(layout, focusedId)?.active; },
+    get focusedGroup() { return focusedId; },
     get layout() { return structuredClone(layout); },
     get maximizeId() { return maximizedId; },
     listPanels: () => [...PANEL_IDS],

@@ -3,6 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 const colors = ['#829f93', '#c4795c', '#798ea2', '#a99a79', '#a78eae', '#789f9e'];
 export const objectKey = ({ modelId, id }) => JSON.stringify([modelId, id]);
+export const annotationKey = (annotation, index) => annotation.id ?? 'legacy:' + index;
 
 export const defaultCamera = {
   projection: 'perspective', position: [360, -340, 260], target: [100, 75, 0], verticalSize: 220,
@@ -48,6 +49,10 @@ export function createScene(upAxis = 'Z', canvas) {
   const anchors = new Map();
   let camera;
   let controls;
+  let changeListener;
+  let navigationEnd;
+  let navigationEnabled = true;
+  let annotationHits = [];
   let width = 1, height = 1;
   let settings = defaultCamera;
   let data = {};
@@ -93,9 +98,11 @@ export function createScene(upAxis = 'Z', canvas) {
 
   function connectControls() {
     controls = new OrbitControls(camera, renderer.domElement);
+    controls.enabled = navigationEnabled;
     controls.target.copy(vector(settings.target));
     controls.update();
-    controls.addEventListener('change', draw);
+    controls.addEventListener('change', () => { draw(); changeListener?.(); });
+    controls.addEventListener('end', () => navigationEnd?.());
   }
 
   function clear() {
@@ -155,7 +162,7 @@ export function createScene(upAxis = 'Z', canvas) {
       const key = objectKey(record);
       if ((wanted && !wanted.has(record.modelId)) || hidden.has(key) ||
           (interactive.isolated && !selected.has(key)) || !(view.filters ?? []).every((rule) => filterRecord(record, rule))) return;
-      const highlight = selected.has(key) || (view.highlights ?? []).some((item) => objectKey(item) === key);
+      const highlight = (view.highlights ?? []).some((item) => objectKey(item) === key);
       const color = highlight ? '#2563eb' : recordColor(record, index, view);
       for (const part of record.parts) addGeometry(part, color, view.style ?? {}, record);
     });
@@ -186,25 +193,64 @@ export function createScene(upAxis = 'Z', canvas) {
       position: target.clone().addScaledVector(direction, diagonal * 1.65).toArray(), verticalSize: diagonal * 1.1 });
   }
 
-  function pick(event) {
+  function pointerRay(event) {
     const rect = renderer.domElement.getBoundingClientRect();
     const pointer = new THREE.Vector2(2 * (event.clientX - rect.left) / rect.width - 1, 1 - 2 * (event.clientY - rect.top) / rect.height);
     const ray = new THREE.Raycaster();
     ray.params.Line.threshold = 1;
     ray.params.Points.threshold = 2;
     ray.setFromCamera(pointer, camera);
-    return ray.intersectObjects(objects.children).map(({ object }) => object.userData.record).find(Boolean);
+    return ray;
   }
 
-  function overlay(context) {
-    const project = (position) => {
-      const p = vector(position).project(camera);
-      return [(p.x + 1) * width / 2, (1 - p.y) * height / 2];
-    };
+  function pick(event) {
+    return pointerRay(event).intersectObjects(objects.children).map(({ object }) => object.userData.record).find(Boolean);
+  }
+
+  function annotationPosition(event) {
+    const ray = pointerRay(event);
+    const hit = ray.intersectObjects(objects.children)[0];
+    if (hit) return hit.point.toArray();
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(camera.getWorldDirection(new THREE.Vector3()), vector(snapshot().target));
+    return ray.ray.intersectPlane(plane, new THREE.Vector3())?.toArray();
+  }
+
+  function project(position) {
+    const p = vector(position).project(camera);
+    return [(p.x + 1) * width / 2, (1 - p.y) * height / 2];
+  }
+
+  function pickAnnotation(event) {
+    const rect = renderer.domElement.getBoundingClientRect();
+    const x = (event.clientX - rect.left) * width / rect.width;
+    const y = (event.clientY - rect.top) * height / rect.height;
+    return annotationHits.findLast(({ bounds, segment }) => {
+      if (bounds) return x >= bounds[0] && x <= bounds[2] && y >= bounds[1] && y <= bounds[3];
+      const [[ax, ay], [bx, by]] = segment;
+      const dx = bx - ax, dy = by - ay;
+      const t = THREE.MathUtils.clamp(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1), 0, 1);
+      return Math.hypot(x - ax - t * dx, y - ay - t * dy) <= 7;
+    })?.key;
+  }
+
+  function drawOutline(context, [left, top, right, bottom]) {
+    context.save();
+    context.strokeStyle = '#fff';
+    context.lineWidth = 3;
+    context.strokeRect(left, top, right - left, bottom - top);
+    context.strokeStyle = '#444';
+    context.lineWidth = 1;
+    context.strokeRect(left, top, right - left, bottom - top);
+    context.restore();
+  }
+
+  function overlay(context, { annotationId, selection = [], pending } = {}) {
+    annotationHits = [];
     const fontSize = Math.max(11, Math.min(width, height) * 0.025);
     context.font = fontSize + 'px Arial';
     context.textBaseline = 'middle';
-    for (const annotation of data.annotations ?? []) {
+    for (const [index, annotation] of (data.annotations ?? []).entries()) {
+      const key = annotationKey(annotation, index);
       const bounds = annotation.object && anchors.get(objectKey(annotation.object));
       if (annotation.object && (!bounds || bounds.isEmpty())) continue;
       const at = annotation.at ?? (bounds && bounds.getCenter(new THREE.Vector3()).toArray());
@@ -213,6 +259,7 @@ export function createScene(upAxis = 'Z', canvas) {
       if (annotation.from && annotation.to) {
         const from = project(annotation.from);
         const to = project(annotation.to);
+        annotationHits.push({ key, segment: [from, to] });
         context.beginPath();
         context.moveTo(...from);
         context.lineTo(...to);
@@ -224,9 +271,16 @@ export function createScene(upAxis = 'Z', canvas) {
           for (const offset of [-0.55, 0.55]) context.lineTo(to[0] - 10 * Math.cos(angle + offset), to[1] - 10 * Math.sin(angle + offset));
           context.closePath(); context.fill();
         }
+        if (annotationId === key) drawOutline(context, [
+          Math.min(from[0], to[0]) - 5, Math.min(from[1], to[1]) - 5,
+          Math.max(from[0], to[0]) + 5, Math.max(from[1], to[1]) + 5,
+        ]);
       }
       if (at) {
         const [x, y] = project(at);
+        const labelWidth = annotation.text ? context.measureText(annotation.text).width + 10 : 6;
+        const rectangle = [x - 5, y - fontSize / 2 - 7, x + labelWidth, y + 7];
+        annotationHits.push({ key, bounds: rectangle });
         if (annotation.type === 'point' || annotation.object) {
           context.beginPath(); context.arc(x, y, 2.5, 0, Math.PI * 2); context.fill();
         }
@@ -236,6 +290,7 @@ export function createScene(upAxis = 'Z', canvas) {
           context.strokeText(annotation.text, x + 7, y - 4);
           context.fillText(annotation.text, x + 7, y - 4);
         }
+        if (annotationId === key) drawOutline(context, rectangle);
       }
     }
     if (data.analysis?.legend) {
@@ -254,12 +309,28 @@ export function createScene(upAxis = 'Z', canvas) {
         context.fillText(label, x + fontSize + 3, y);
       }
     }
+    for (const reference of selection) {
+      const bounds = anchors.get(objectKey(reference));
+      if (!bounds || bounds.isEmpty()) continue;
+      const corners = [bounds.min.x, bounds.max.x].flatMap((x) =>
+        [bounds.min.y, bounds.max.y].flatMap((y) => [bounds.min.z, bounds.max.z].map((z) => project([x, y, z]))));
+      const xs = corners.map(([x]) => x), ys = corners.map(([, y]) => y);
+      drawOutline(context, [Math.min(...xs) - 3, Math.min(...ys) - 3, Math.max(...xs) + 3, Math.max(...ys) + 3]);
+    }
+    if (pending) {
+      const [x, y] = project(pending);
+      context.fillStyle = '#444';
+      context.fillRect(x - 3, y - 3, 6, 6);
+    }
   }
 
   setCamera(settings);
   return {
     canvas: renderer.domElement, resize, draw, setCamera, snapshot, setRecords, frame, pick, connectControls, overlay,
-    onChange(callback) { controls?.addEventListener('change', callback); },
+    annotationPosition, pickAnnotation,
+    onChange(callback) { changeListener = callback; },
+    onNavigationEnd(callback) { navigationEnd = callback; },
+    setNavigationEnabled(enabled) { navigationEnabled = enabled; if (controls) controls.enabled = enabled; },
     dispose() { controls?.dispose(); clear(); renderer.dispose(); renderer.forceContextLoss(); },
   };
 }

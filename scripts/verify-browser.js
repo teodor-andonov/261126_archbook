@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
+import { performance } from 'node:perf_hooks';
 import { chromiumLaunchOptions } from '../src/cli/render.js';
 import { rhinoModule } from '../src/tools/model/engines.js';
 
 const artifact = 'output/playwright';
 await mkdir(artifact, { recursive: true });
 const browser = await chromium.launch(await chromiumLaunchOptions());
+const started = performance.now();
 try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   await context.addInitScript(() => {
@@ -14,7 +16,8 @@ try {
     window.showDirectoryPicker = async () => navigator.storage.getDirectory();
   });
   const page = await context.newPage();
-  page.on('pageerror', (error) => console.error(error));
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error));
   await page.goto(process.argv[2] ?? 'http://127.0.0.1:4387/');
   assert.equal(await page.evaluate(() => window.nativeFolderPickerAvailable), true);
   const popup = page.locator('#popup');
@@ -30,6 +33,21 @@ try {
       throw new Error('Expected status ' + pattern + ', received: ' + await status.textContent(), { cause: error });
     }
   }
+  async function projectFile(path, overwrite) {
+    return page.evaluate(async ({ path, overwrite }) => {
+      let folder = await navigator.storage.getDirectory();
+      const parts = path.split('/');
+      const name = parts.pop();
+      for (const part of parts) folder = await folder.getDirectoryHandle(part);
+      const handle = await folder.getFileHandle(name);
+      if (overwrite !== undefined) {
+        const stream = await handle.createWritable();
+        await stream.write(overwrite);
+        await stream.close();
+      }
+      return (await handle.getFile()).text();
+    }, { path, overwrite });
+  }
   async function verifySkill(directory = null) {
     const files = await page.evaluate(async (directory) => {
       const root = await navigator.storage.getDirectory();
@@ -43,21 +61,54 @@ try {
       return { guidance: await read(project, 'AGENTS.md'), skill: await read(archbook, 'SKILL.md') };
     }, directory);
     assert.match(files.guidance, /\.agents\/skills\/archbook\/SKILL\.md/);
+    assert.match(files.skill, /model\.buildAll/);
     const url = files.skill.match(/\]\((https?:\/\/[^)]+\/downloads\/archbook-runtime-[^/)]+\.zip)\)/)?.[1];
     assert(url, 'Expected a versioned runtime download URL');
     assert.equal(new URL(url).origin, new URL(page.url()).origin);
     assert((await page.request.head(url)).ok(), 'Runtime download is available');
     return url;
   }
-  await command('Popup Inspector');
-  assert.equal(await popup.getByRole('heading').textContent(), 'Inspector');
-  await page.keyboard.press('Escape');
+  await page.locator('#show-commands').click();
+  assert.equal(await popup.getByRole('heading').textContent(), 'Commands');
+  assert.equal(await popup.getByRole('button', { name: 'Popup Inspector', exact: true }).count(), 0);
+  assert.equal(await popup.locator('.command-entry:not(:has(svg))').count(), 0);
+  await page.screenshot({ path: artifact + '/commands-popup.png' });
+  await page.mouse.click(12, 125);
+  assert.equal(await popup.isVisible(), false);
+  const group = page.getByRole('region', { name: 'Panel group' }).filter({ has: page.getByRole('tab', { name: 'Model Editor', exact: true }) });
+  const groupMenu = group.getByRole('button', { name: 'Panel group actions' });
+  await groupMenu.click();
+  await page.getByRole('menuitem', { name: 'Maximise', exact: true }).click();
+  await groupMenu.click();
+  await page.getByRole('menuitem', { name: 'Restore', exact: true }).click();
+  await groupMenu.click();
+  await page.screenshot({ path: artifact + '/panel-group-menu.png' });
+  await page.getByRole('menuitem', { name: 'Open Panel', exact: true }).click();
+  assert.equal(await popup.getByRole('heading').textContent(), 'Open Panel');
+  await popup.getByRole('button', { name: 'Open Parametric Models', exact: true }).click();
+  const parametricTab = group.getByRole('tab', { name: 'Parametric Models', exact: true });
+  const modelTab = group.getByRole('tab', { name: 'Model Editor', exact: true });
+  await parametricTab.dragTo(modelTab, { targetPosition: { x: 3, y: 13 } });
+  assert.deepEqual(await group.getByRole('tab').allTextContents(), ['Parametric Models', 'Model Editor']);
+  await parametricTab.press('Alt+ArrowRight');
+  assert.deepEqual(await group.getByRole('tab').allTextContents(), ['Model Editor', 'Parametric Models']);
+  await parametricTab.press('Alt+ArrowLeft');
+  await command('Open Inspector');
+  assert.equal(await page.getByRole('tab', { name: 'Inspector', exact: true }).count(), 1);
+  await command('Use dark theme');
+  assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
+  assert.deepEqual(await page.evaluate(() => {
+    const canvas = document.createElement('canvas').getContext('2d');
+    canvas.fillStyle = getComputedStyle(document.body).backgroundColor;
+    canvas.fillRect(0, 0, 1, 1);
+    return [...canvas.getImageData(0, 0, 1, 1).data];
+  }), [20, 20, 20, 255]);
+  await page.screenshot({ path: artifact + '/workspace-dark.png' });
+  await command('Use light theme');
   await command('Copy sample project to an empty folder');
   await waitStatus(/Opened Canopy Study/);
   const runtimeUrl = await verifySkill();
-  await page.locator('#show-editor').click();
   const editor = page.locator('[data-panel=editor]');
-  await editor.getByRole('button', { name: 'Open file', exact: true }).waitFor();
   const file = page.locator('[data-panel=project] [title="models/canopy/main.js"]');
   await file.click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Move or rename' }).waitFor();
@@ -66,11 +117,43 @@ try {
   await file.dblclick();
   await editor.locator('.cm-content').waitFor();
   assert.match(await editor.locator('.cm-content').textContent(), /export function build/);
-  await command('Open Model Controls');
+  const sourcePath = 'models/canopy/main.js';
+  await editor.locator('.cm-content').press('Control+End');
+  await page.keyboard.insertText('\n// autosave review\n');
+  await waitStatus(/Saved models\/canopy\/main.js/);
+  assert.match(await projectFile(sourcePath), /autosave review/);
+  await page.screenshot({ path: artifact + '/text-editor-light.png' });
+  await command('Use dark theme');
+  await page.screenshot({ path: artifact + '/text-editor-dark.png' });
+  await command('Use light theme');
+  const baseline = await projectFile(sourcePath);
+  await projectFile(sourcePath, baseline + '\n// external review\n');
+  await editor.locator('.cm-content').press('Control+End');
+  await page.keyboard.insertText('\n// retained draft\n');
+  await waitStatus(/changed on disk/);
+  assert.match(await editor.locator('.cm-content').textContent(), /retained draft/);
+  assert.match(await projectFile(sourcePath), /external review/);
+  await editor.getByRole('button', { name: 'Reload source file' }).click();
+  await page.getByRole('button', { name: 'Discard changes' }).click();
+  await editor.locator('.cm-content').getByText('// external review', { exact: true }).waitFor();
+  const parameterPath = 'models/frame/parameters.json';
+  const originalParameters = await projectFile(parameterPath);
+  await editor.getByRole('button', { name: 'Open file', exact: true }).click();
+  await page.locator('.form-dialog select').selectOption(parameterPath);
+  await page.locator('.form-dialog').getByRole('button', { name: 'Open', exact: true }).click();
+  await editor.locator('.panel-status').filter({ hasText: parameterPath }).waitFor();
+  assert.equal(await editor.locator('.cm-editor').count(), 1);
+  await editor.locator('.cm-content').press('Control+End');
+  await page.keyboard.insertText('!');
+  await page.getByRole('button', { name: 'Retry autosave', exact: true }).waitFor();
+  assert.equal(await projectFile(parameterPath), originalParameters);
+  await editor.getByRole('button', { name: 'Reload source file' }).click();
+  await page.getByRole('button', { name: 'Discard changes' }).click();
+  await command('Open Parametric Models');
   const model = page.locator('[data-panel=model]');
   for (const [id, count] of [['canopy', 4], ['frame', 2]]) {
     await model.getByLabel('Active model').selectOption(id);
-    await model.getByRole('button', { name: 'With dependencies' }).click();
+    await model.getByRole('button', { name: 'Rebuild', exact: true }).click();
     if (id === 'canopy') await page.getByRole('button', { name: 'Run trusted project code' }).click();
     await waitStatus(new RegExp(id + '.*' + count + ' objects'));
     for (const [label, extension] of [['STEP', 'step'], ['3DM', '3dm']]) {
@@ -79,15 +162,21 @@ try {
       await waitStatus(new RegExp('Wrote outputs/' + id + '\\.' + extension));
     }
   }
+  await model.getByRole('button', { name: 'Build All' }).click();
+  await waitStatus(/Built 4 model packages/);
+  await model.getByLabel('Active model').selectOption('canopy');
+  const depth = model.getByLabel('Support depth / mm');
+  await depth.fill('34');
+  await depth.press('Tab');
+  await waitStatus(/Saved parameters for Canopy study/);
+  assert.equal(JSON.parse(await projectFile('models/canopy/parameters.json')).depth, 34);
   await command('Open Object Explorer');
   await page.locator('[data-panel=objects]').getByRole('button', { name: 'Support 2', exact: true }).click();
-  await command('Popup Inspector');
-  const inspector = popup.locator('[data-panel=inspector]');
+  await command('Open Inspector');
+  const inspector = page.locator('[data-panel=inspector]');
   await inspector.getByLabel('Finish').selectOption('anodised');
-  await inspector.getByRole('button', { name: 'Assign', exact: true }).click();
   await waitStatus(/Saved assignments/);
-  await page.keyboard.press('Escape');
-  await command('Open Model Controls');
+  await command('Open Parametric Models');
   await model.getByLabel('Active model').selectOption('canopy');
   await model.getByRole('button', { name: 'Rebuild', exact: true }).click();
   await waitStatus(/canopy.*4 objects/);
@@ -95,6 +184,52 @@ try {
   await page.locator('.form-dialog select').selectOption('overview');
   await page.getByRole('button', { name: 'Activate', exact: true }).click();
   await page.screenshot({ path: artifact + '/workspace.png' });
+  await command('Open saved view');
+  await page.locator('.form-dialog select').selectOption('overview');
+  await page.locator('.form-dialog').getByRole('button', { name: 'Open', exact: true }).click();
+  const viewPanel = page.locator('[data-panel=view]');
+  const viewCanvas = viewPanel.getByLabel('View canvas');
+  await inspector.getByRole('heading', { name: 'View', exact: true }).waitFor();
+  assert.equal(await viewPanel.getByLabel('Projection').count(), 0);
+  const viewPath = 'media/views/overview.view.json';
+  const originalView = JSON.parse(await projectFile(viewPath));
+  const viewBounds = await viewCanvas.boundingBox();
+  await viewCanvas.hover({ position: { x: viewBounds.width / 2, y: viewBounds.height / 2 } });
+  await page.mouse.wheel(0, -160);
+  await waitStatus(/Saved Canopy overview/);
+  assert.notDeepEqual(JSON.parse(await projectFile(viewPath)).camera, originalView.camera);
+  for (const [index, type] of ['Label', 'Point', 'Line', 'Arrow'].entries()) {
+    await viewPanel.getByRole('button', { name: type, exact: true }).click();
+    const point = { x: 42 + index * 42, y: 90 + index * 46 };
+    await viewCanvas.click({ position: point });
+    if (index > 1) await viewCanvas.click({ position: { x: point.x + 66, y: point.y } });
+    await inspector.getByRole('heading', { name: type, exact: true }).waitFor();
+    if (type === 'Label') {
+      const label = inspector.getByLabel('Text', { exact: true });
+      await label.fill('Review label');
+      await label.press('Tab');
+    }
+    await viewCanvas.click({ position: { x: viewBounds.width - 24, y: 40 } });
+    await inspector.getByRole('heading', { name: 'View', exact: true }).waitFor();
+    await viewCanvas.click({ position: point });
+    await inspector.getByRole('heading', { name: type, exact: true }).waitFor();
+  }
+  await viewPanel.getByRole('button', { name: 'Line', exact: true }).click();
+  await viewCanvas.click({ position: { x: 250, y: 50 } });
+  await page.keyboard.press('Escape');
+  assert.equal(await viewPanel.getByRole('button', { name: 'Select annotation' }).getAttribute('aria-pressed'), 'true');
+  await command('Refresh project from disk');
+  await inspector.getByRole('heading', { name: 'Arrow', exact: true }).waitFor();
+  const annotations = JSON.parse(await projectFile(viewPath)).annotations;
+  assert.equal(annotations.length, originalView.annotations.length + 4);
+  assert.deepEqual(annotations.slice(0, 2), originalView.annotations);
+  assert.equal(annotations.find(({ id, type }) => id && type === 'label').text, 'Review label');
+  await page.screenshot({ path: artifact + '/view-editor.png' });
+  await viewPanel.getByRole('button', { name: 'Export PNG' }).click();
+  await page.locator('.form-dialog').getByLabel('Width in pixels').fill('1000');
+  await page.locator('.form-dialog').getByLabel('Height in pixels').fill('800');
+  await page.locator('.form-dialog').getByRole('button', { name: 'Export', exact: true }).click();
+  await waitStatus(/Wrote outputs\/overview\.png/);
   await command('Open saved page');
   await page.locator('.form-dialog select').selectOption('study');
   await page.locator('.form-dialog').getByRole('button', { name: 'Open', exact: true }).click();
@@ -114,8 +249,15 @@ try {
   const title = pageInspector.getByLabel('Text', { exact: true });
   await title.fill('Canopy study / review');
   await title.press('Tab');
-  await pagePanel.getByRole('button', { name: 'Save page', exact: true }).click();
   await waitStatus(/Saved Canopy Study/);
+  assert.equal(JSON.parse(await projectFile('media/pages/study.page.json')).elements[0].text, 'Canopy study / review');
+  await page.mouse.move(bounds.x + titlePoint.x, bounds.y + titlePoint.y);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + titlePoint.x + 12, bounds.y + titlePoint.y + 10, { steps: 4 });
+  await page.mouse.up();
+  await command('Refresh project from disk');
+  assert(JSON.parse(await projectFile('media/pages/study.page.json')).elements[0].x > 12);
+  await page.getByRole('tab', { name: 'Project Explorer', exact: true }).click();
   await page.locator('[data-panel=project] [title="media/pages/study.page.json"]').click();
   await pageInspector.getByRole('heading', { name: 'Page', exact: true }).waitFor();
   await page.getByRole('tab', { name: 'Object Explorer', exact: true }).click();
@@ -132,7 +274,7 @@ try {
   await page.getByRole('tab', { name: 'Object Explorer', exact: true }).hover();
   await page.getByRole('button', { name: 'Close Object Explorer', exact: true }).click();
   assert.equal(await page.getByRole('tab', { name: 'Object Explorer', exact: true }).count(), 0);
-  for (const file of ['canopy.3dm', 'frame.3dm', 'canopy.objects.json', 'frame.objects.json', 'study.png', 'study.pdf']) {
+  for (const file of ['canopy.3dm', 'frame.3dm', 'canopy.objects.json', 'frame.objects.json', 'overview.png', 'study.png', 'study.pdf']) {
     const bytes = new Uint8Array(await page.evaluate(async (name) => {
       const root = await navigator.storage.getDirectory();
       const outputs = await root.getDirectoryHandle('outputs');
@@ -162,7 +304,23 @@ try {
   await context.setOffline(true);
   await page.reload();
   await page.locator('#show-commands').waitFor();
+  assert.deepEqual((await group.getByRole('tab').allTextContents()).slice(0, 2), ['Parametric Models', 'Model Editor']);
+  assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
   await context.setOffline(false);
+  await command('Open project folder');
+  await waitStatus(/Opened Canopy Study/);
+  assert.match(await projectFile(sourcePath), /external review/);
+  assert.equal(JSON.parse(await projectFile('media/pages/study.page.json')).elements[0].text, 'Canopy study / review');
+  await command('Open Commands');
+  await page.getByRole('tab', { name: 'Commands', exact: true }).waitFor();
+  await page.locator('#show-commands').click();
+  await popup.getByRole('heading', { name: 'Commands' }).waitFor();
+  await page.keyboard.press('Escape');
+  const leftGroup = page.getByRole('region', { name: 'Panel group' }).filter({ has: page.getByRole('tab', { name: 'Text Editor', exact: true }) });
+  await leftGroup.getByRole('button', { name: 'Panel group actions' }).click();
+  await page.getByRole('menuitem', { name: 'Close Group', exact: true }).click();
+  assert.equal(await page.getByRole('tab', { name: 'Text Editor', exact: true }).count(), 0);
+  assert.equal(await page.getByRole('tab', { name: 'Project Explorer', exact: true }).count(), 0);
   await page.evaluate(() => {
     window.showDirectoryPicker = async () => {
       const root = await navigator.storage.getDirectory();
@@ -173,7 +331,9 @@ try {
   await page.getByRole('button', { name: 'Create', exact: true }).click();
   await waitStatus(/Opened empty-project/);
   assert.equal(await verifySkill('empty-project'), runtimeUrl);
-  console.log('Browser CAD, exports, offline shell and project skill verified using Chromium filesystem handles.');
+  assert.deepEqual(errors, []);
+  console.log('Chromium ' + browser.version() + ' verified layout, autosave, editors, CAD exports, offline shell and project skill in ' +
+    Math.round(performance.now() - started) + ' ms.');
 } finally {
   await browser.close();
 }

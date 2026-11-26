@@ -21,6 +21,7 @@ export function stackContaining(node, panel) {
   return allStacks(node).find(s => s.tabs.includes(panel)) || null;
 }
 export function isValidLayout(node) {
+  if (node === null) return true;
   try {
     const ids = new Set();
     const panels = [];
@@ -44,6 +45,7 @@ export function isValidLayout(node) {
   } catch { return false; }
 }
 function dropFrom(node, panel) {
+  if (!node) return null;
   if (node.kind === "stack") {
     if (!node.tabs.includes(panel)) return node;
     const tabs = node.tabs.filter(p => p !== panel);
@@ -107,4 +109,21 @@ export function revealPanel(layout, panel, targetId, zone = "center") {
 
 export function closePanel(layout, panel) {
   return dropFrom(layout, panel);
+}
+
+export function reorderTab(layout, panel, targetId, index) {
+  const source = stackContaining(layout, panel);
+  const target = findStack(layout, targetId);
+  if (!source || !target) return layout;
+  const from = source.tabs.indexOf(panel);
+  const destination = Math.max(0, Math.min(index, target.tabs.length));
+  const insertion = source === target && from < destination ? destination - 1 : destination;
+  if (source === target && insertion === from) return layout;
+  const copy = structuredClone(layout);
+  const updated = source === target ? copy : dropFrom(copy, panel);
+  const stack = findStack(updated, targetId);
+  if (source === target) stack.tabs.splice(from, 1);
+  stack.tabs.splice(insertion, 0, panel);
+  if (source !== target) stack.active = panel;
+  return updated;
 }

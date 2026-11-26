@@ -1,0 +1,39 @@
+:root {
+  color-scheme: light dark;
+  font: 12px/1.45 "Segoe UI", system-ui, sans-serif;
+  --light-workspace: #ebebeb;
+  --light-fg: #242424;
+  --light-muted: #636363;
+  --light-surface: #fcfcfc;
+  --light-surface-high: #f2f2f2;
+  --light-surface-hover: #e8e8e8;
+  --light-line: #dedede;
+  --light-accent: #737373;
+  --light-selected: #eaeaea;
+
+  --workspace: light-dark(var(--light-workspace), rgb(from var(--light-workspace) calc(255 - r) calc(255 - g) calc(255 - b)));
+  --fg: light-dark(var(--light-fg), rgb(from var(--light-fg) calc(255 - r) calc(255 - g) calc(255 - b)));
+  --muted: light-dark(var(--light-muted), rgb(from var(--light-muted) calc(255 - r) calc(255 - g) calc(255 - b)));
+  --surface: light-dark(var(--light-surface), rgb(from var(--light-surface) calc(255 - r) calc(255 - g) calc(255 - b)));
+  --surface-high: light-dark(var(--light-surface-high), rgb(from var(--light-surface-high) calc(255 - r) calc(255 - g) calc(255 - b)));
+  --surface-hover: light-dark(var(--light-surface-hover), rgb(from var(--light-surface-hover) calc(255 - r) calc(255 - g) calc(255 - b)));
+  --line: light-dark(var(--light-line), rgb(from var(--light-line) calc(255 - r) calc(255 - g) calc(255 - b)));
+  --accent: light-dark(var(--light-accent), rgb(from var(--light-accent) calc(255 - r) calc(255 - g) calc(255 - b)));
+  --selected: light-dark(var(--light-selected), rgb(from var(--light-selected) calc(255 - r) calc(255 - g) calc(255 - b)));
+  --dialog-shadow: 0 12px 48px #0005;
+  --menu-shadow: 0 5px 20px #0004;
+  --sheet-shadow: 0 2px 12px #0003;
+  --backdrop: #0005;
+  --syntax-keyword: light-dark(#673b78, #d7a9e7);
+  --syntax-string: light-dark(#8a392d, #e7a599);
+  --syntax-literal: light-dark(#425e85, #a9c4e8);
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+.code-host .cm-editor, .code-host .cm-gutters { color: var(--fg); background: var(--surface); }
+.code-host .cm-gutters { border-color: var(--line); color: var(--muted); }
+.code-host .cm-activeLine, .code-host .cm-activeLineGutter { background: var(--surface-high); }
+.code-host .cm-cursor, .code-host .cm-dropCursor { border-left-color: var(--fg); }
+.code-host .cm-editor.cm-focused { outline: 2px solid var(--accent); outline-offset: -2px; }
+.code-host .cm-editor .cm-selectionLayer .cm-selectionBackground,
+.code-host .cm-editor.cm-focused .cm-selectionLayer .cm-selectionBackground { background: var(--surface-hover); }

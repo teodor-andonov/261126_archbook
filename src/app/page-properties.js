@@ -1,4 +1,4 @@
-import { Ellipsis, Save } from 'lucide';
+import { Ellipsis } from 'lucide';
 import { el, field, group, iconButton, input, select, toolbar } from './dom.js';
 import { pageDraft, pageElement } from './page-drafts.js';
 import { pageElementMenu } from './page-panel.js';
@@ -42,17 +42,7 @@ export function pageProperties(panel, app) {
       };
       return field(label, control);
     };
-    const actions = toolbar();
-    if (!item) {
-      const save = iconButton(Save, 'Save page properties', () => run('page.save', page));
-      const updateSave = () => { actions.hidden = state.activePage === pageId && app.panelVisible('page'); };
-      actions.append(save);
-      controls.push(updateSave);
-      updateSave();
-    }
-    else {
-      actions.append(iconButton(Ellipsis, 'Element actions', (event) => pageElementMenu(event.currentTarget, app, pageId, elementId)));
-    }
+    const actions = item && toolbar(iconButton(Ellipsis, 'Element actions', (event) => pageElementMenu(event.currentTarget, app, pageId, elementId)));
     if (!item) {
       rendered = group('Page', edit('name', 'Name'), edit('units', 'Units', 'text', ['mm', 'in']),
         el('div', 'field-pair'), edit('background', 'Background', 'color'));
@@ -75,6 +65,6 @@ export function pageProperties(panel, app) {
         : edit('color', 'Colour', 'color'));
     }
     sync = () => controls.forEach((control) => control());
-    panel.replaceChildren(actions, rendered);
+    panel.replaceChildren(...(actions ? [actions, rendered] : [rendered]));
   };
 }

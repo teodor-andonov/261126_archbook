@@ -1,9 +1,9 @@
 export function createCommands() {
   const registry = new Map();
   return {
-    add(id, label, execute, available = () => true) {
+    add(id, label, execute, available = () => true, icon) {
       if (registry.has(id)) throw new Error('Duplicate command: ' + id);
-      registry.set(id, { id, label, execute, available });
+      registry.set(id, { id, label, execute, available, icon });
     },
     list() { return [...registry.values()]; },
     async run(id, ...args) {

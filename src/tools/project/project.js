@@ -1,5 +1,5 @@
 import { discoverProject } from './discover.js';
-import { copyTree, joinPath, listTree, parentPath, projectPath, readJSON, writeJSON } from './files.js';
+import { copyTree, joinPath, listTree, parentPath, projectPath, writeJSON } from './files.js';
 
 export async function openProject(files) {
   const discovery = await discoverProject(files);
@@ -12,7 +12,8 @@ export async function openProject(files) {
     const type = match[1];
     if (!entry.path.startsWith(type === 'view' ? 'media/views/' : 'media/pages/')) continue;
     try {
-      const descriptor = await readJSON(files, entry.path);
+      const source = await files.readText(entry.path);
+      const descriptor = JSON.parse(source.replace(/^\uFEFF/, ''));
       if (descriptor.schemaVersion !== 1 || typeof descriptor.id !== 'string' || !descriptor.id ||
           typeof descriptor.name !== 'string' || descriptor.type !== type) {
         throw new Error('Invalid ' + type + ' descriptor.');
@@ -23,7 +24,7 @@ export async function openProject(files) {
       if (type === 'page' && (!Array.isArray(descriptor.elements) || !(descriptor.width > 0 && descriptor.height > 0))) {
         throw new Error('A page requires positive dimensions and an element list.');
       }
-      resources[type].push({ path: entry.path, descriptor });
+      resources[type].push({ path: entry.path, descriptor, source });
     } catch (error) {
       discovery.diagnostics.push({ code: 'invalid-descriptor', path: entry.path, message: error.message });
     }

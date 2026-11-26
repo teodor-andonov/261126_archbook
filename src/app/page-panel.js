@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Copy, Download, FileDown, FileImage, Image, Plus, Save, Shapes, Square, Trash2, Type, View } from 'lucide';
+import { ArrowDown, ArrowUp, Copy, Download, FileDown, FileImage, Image, Plus, RefreshCw, Shapes, Square, Trash2, Type, View } from 'lucide';
 import { button, el, iconButton, toolbar } from './dom.js';
 import { showMenu } from './context-menu.js';
 import { pageDraft } from './page-drafts.js';
@@ -30,13 +30,13 @@ export function buildPagePanel(panel, app) {
   const add = iconButton(Shapes, 'Add element', (event) => showMenu(event.currentTarget, elementTypes.map(([type, label, glyph]) => ({
     label, glyph, action: () => run('page.element.add', state.activePage, type),
   }))));
-  const save = iconButton(Save, 'Save page', () => run('page.save'), 'primary');
+  const reload = iconButton(RefreshCw, 'Reload page', () => run('page.reload', state.activePage));
   const duplicate = iconButton(Copy, 'Duplicate page', () => run('page.duplicate'));
   const download = iconButton(Download, 'Export page', (event) => showMenu(event.currentTarget, [
     { label: 'PNG', glyph: FileImage, action: () => run('page.export', state.activePage, 'png') },
     { label: 'PDF', glyph: FileDown, action: () => run('page.export', state.activePage, 'pdf') },
   ]));
-  panel.append(toolbar(create, add, save, duplicate, download), preview);
+  panel.append(toolbar(create, add, duplicate, download, reload), preview);
   let generation = 0;
   let artwork = new Map();
   let artworkInputs;
@@ -62,8 +62,10 @@ export function buildPagePanel(panel, app) {
     if (selection?.type !== 'page-element' || selection.pageId !== page.id) return;
     const item = elements.find(({ id }) => id === selection.elementId);
     if (!item) return;
-    const accent = getComputedStyle(panel).getPropertyValue('--accent').trim();
-    context.strokeStyle = context.fillStyle = accent;
+    context.strokeStyle = '#fff';
+    context.lineWidth = 3 / viewScale;
+    context.strokeRect(item.x, item.y, item.width, item.height);
+    context.strokeStyle = context.fillStyle = '#444';
     context.lineWidth = 1.3 / viewScale;
     context.strokeRect(item.x, item.y, item.width, item.height);
     const handle = 6 / viewScale;
@@ -92,7 +94,7 @@ export function buildPagePanel(panel, app) {
   function refresh() {
     const page = current();
     create.disabled = !state.project;
-    for (const control of [add, save, duplicate, download]) control.disabled = !page;
+    for (const control of [add, reload, duplicate, download]) control.disabled = !page;
     canvas.hidden = !page;
     empty.hidden = Boolean(page);
     if (!page) {

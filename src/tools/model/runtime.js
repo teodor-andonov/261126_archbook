@@ -65,16 +65,45 @@ export function createRuntime(initialProject, createWorker, compile, notify = ()
     }
   }
 
-  async function rebuild(id, { dependencies = false, tolerance = 0.5, force = false, scope = null } = {}) {
+  function buildOrder(ids) {
+    const order = new Set();
     function visit(target, path, order) {
       if (path.includes(target)) throw new Error('Model dependency cycle: ' + [...path, target].join(' → '));
-      if (order.includes(target)) return;
+      if (order.has(target)) return;
       const model = byId(project, 'model', target);
+      const inputs = model.descriptor.inputs;
+      if (inputs !== undefined && (!inputs || typeof inputs !== 'object' || Array.isArray(inputs))) {
+        throw new Error('Invalid inputs for model ' + target + '. Expected a map of input names to model IDs.');
+      }
       for (const input of Object.values(model.descriptor.inputs ?? {})) visit(input, [...path, target], order);
-      order.push(target);
+      order.add(target);
     }
-    const order = [];
-    visit(id, [], order);
+    for (const id of ids) visit(id, [], order);
+    return [...order];
+  }
+
+  const rebuild = async (id, options) => buildModel(id, options, buildOrder([id]).slice(0, -1));
+  let batch;
+  async function buildAll({ tolerance = 0.5 } = {}) {
+    if (batch) throw new Error('Build All is already running.');
+    const order = buildOrder(project.models.map(({ descriptor }) => descriptor.id));
+    const operation = batch = { cancelled: false, id: null };
+    const results = [];
+    try {
+      for (const id of order) {
+        if (operation.cancelled) throw new Error('Build All was cancelled.');
+        operation.id = id;
+        const result = await buildModel(id, { tolerance });
+        if (operation.cancelled) throw new Error('Build All was cancelled.');
+        results.push([id, result]);
+      }
+      return results;
+    } finally {
+      batch = undefined;
+    }
+  }
+
+  async function buildModel(id, { tolerance = 0.5, force = false, scope = null } = {}, upstream = []) {
     const model = byId(project, 'model', id);
     const d = model.descriptor;
     if (d.engine !== 'rhino' && project.project.units && project.project.units !== 'mm') throw new Error('Computational models in this build use millimetres.');
@@ -89,24 +118,22 @@ export function createRuntime(initialProject, createWorker, compile, notify = ()
     };
     announce(id, { status: 'building', error: undefined });
     try {
-      if (dependencies) {
-        for (const target of order.slice(0, -1)) {
-          const current = await fresh(target);
-          checkTicket();
-          if (!current) {
-            const operation = rebuild(target, { tolerance });
-            s.dependency = { id: target, ticket: state(target).ticket };
-            try { await operation; }
-            finally { if (s.ticket === ticket) s.dependency = undefined; }
-          }
-        }
+      for (const target of upstream) {
+        const current = state(target).scope === null && await fresh(target);
         checkTicket();
+        if (!current) {
+          const operation = buildModel(target, { tolerance });
+          s.dependency = { id: target, ticket: state(target).ticket };
+          try { await operation; }
+          finally { if (s.ticket === ticket) s.dependency = undefined; }
+        }
       }
+      checkTicket();
       const source = await modelSource(project, model);
       const inputs = {};
       const versions = {};
       for (const [name, target] of Object.entries(d.inputs ?? {})) {
-        if (!await fresh(target)) throw new Error('Input ' + name + ' is missing or stale. Use Rebuild with Dependencies.');
+        if (state(target).scope !== null || !await fresh(target)) throw new Error('Input ' + name + ' changed during the build. Rebuild again.');
         const upstream = state(target);
         versions[name] = upstream.version;
         const geometry = await upstream.worker.run('geometry', { ids: d.inputGeometry?.[name] });
@@ -169,6 +196,12 @@ export function createRuntime(initialProject, createWorker, compile, notify = ()
     states,
     fresh,
     rebuild,
+    buildAll,
+    cancelAll() {
+      if (!batch) return;
+      batch.cancelled = true;
+      if (batch.id) cancel(batch.id);
+    },
     cancel,
     async refresh(updatedProject) {
       project = updatedProject;
@@ -201,6 +234,7 @@ export function createRuntime(initialProject, createWorker, compile, notify = ()
       return { path: base + '.' + format, exportMs: result.exportMs };
     },
     close() {
+      if (batch) batch.cancelled = true;
       for (const s of states.values()) {
         s.ticket++;
         s.pending?.close();

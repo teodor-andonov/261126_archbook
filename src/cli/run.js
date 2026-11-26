@@ -9,7 +9,7 @@ import { nodeRuntime } from './node-runtime.js';
 const help = {
   'project.inspect': [],
   'model.rebuild': ['modelId'],
-  'model.rebuildDependencies': ['modelId'],
+  'model.buildAll': [],
   'model.inspect': ['modelId', 'optional type or text', 'optional limit'],
   'model.export': ['modelId', 'step or 3dm'],
   'view.export': ['viewId', 'optional width', 'optional height'],
@@ -33,7 +33,8 @@ export async function main(args) {
       return;
     }
     const operations = action === 'batch' ? JSON.parse(input[0] === '--stdin' ? await text(process.stdin) : input[0]) : [[action, ...input]];
-    if (!Array.isArray(operations) || operations.some((entry) => !Array.isArray(entry) || !Object.hasOwn(help, entry[0]))) {
+    if (!Array.isArray(operations) || operations.some((entry) => !Array.isArray(entry) ||
+        (!Object.hasOwn(help, entry[0]) && entry[0] !== 'model.rebuildDependencies'))) {
       throw new Error('Expected a batch of known command arrays.');
     }
     const files = nodeProjectFiles(resolve(root));
@@ -47,9 +48,14 @@ export async function main(args) {
           pages: project.resources.page.map(({ descriptor }) => ({ id: descriptor.id, name: descriptor.name })),
           diagnostics: project.diagnostics });
       } else if (operation === 'model.rebuild' || operation === 'model.rebuildDependencies') {
-        const result = await runtime.rebuild(id, { dependencies: operation === 'model.rebuildDependencies' });
+        const result = await runtime.rebuild(id);
         responses.push({ operation, id, count: result.records.length, computeMs: result.computeMs,
           tessellationMs: result.tessellationMs, missingAssignments: result.missingAssignments, diagnostics: result.diagnostics });
+      } else if (operation === 'model.buildAll') {
+        const results = await runtime.buildAll();
+        responses.push({ operation, models: results.map(([modelId, result]) => ({
+          id: modelId, count: result.records.length, computeMs: result.computeMs, tessellationMs: result.tessellationMs,
+        })) });
       } else if (operation === 'model.inspect') {
         if (!await runtime.fresh(id)) throw new Error('Explicitly rebuild model ' + id + ' within the batch first.');
         const query = String(arg ?? '').toLowerCase();
