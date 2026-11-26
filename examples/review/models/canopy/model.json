@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "id": "canopy",
+  "name": "Canopy study",
+  "engine": "smlib",
+  "entry": "main.js",
+  "parameters": "parameters.json",
+  "assignments": "assignments.json",
+  "inputs": {
+    "reference": "reference"
+  },
+  "inputGeometry": {
+    "reference": [
+      "7c934feb-f033-8949-82e7-1a034f7df8e6"
+    ]
+  },
+  "controls": [
+    {
+      "id": "depth",
+      "label": "Support depth",
+      "type": "number",
+      "min": 10,
+      "max": 80,
+      "units": "mm"
+    }
+  ],
+  "scopes": [{ "id": "supports", "label": "Supports only" }],
+  "editable": [
+    {
+      "id": "finish",
+      "label": "Finish",
+      "type": "enum",
+      "options": [
+        "anodised",
+        "painted"
+      ]
+    }
+  ]
+}

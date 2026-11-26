@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "check",
+  "name": "Clearance study",
+  "engine": "smlib",
+  "entry": "main.js",
+  "inputs": { "canopy": "canopy" },
+  "inputGeometry": { "canopy": ["support-1"] }
+}

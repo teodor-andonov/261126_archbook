@@ -1,0 +1,58 @@
+.footer { height: 27px; flex: 0 0 auto; border-top: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; padding: 0 17px; color: var(--quiet); letter-spacing: .05em; font-size: 9px; }
+.workspace { position: relative; flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; padding: 6px; }
+.workspace.is-maximized { padding: 6px; }
+.dock-split { display: flex; flex: 1 1 0%; min-height: 0; min-width: 0; }
+.dock-split.horizontal { flex-direction: row; }
+.dock-split.vertical { flex-direction: column; }
+.dock-split > .dock-split, .dock-split > .dock-stack { min-width: 0; min-height: 0; }
+.split-grip { flex: 0 0 6px; position: relative; z-index: 1; touch-action: none; }
+.horizontal > .split-grip { cursor: col-resize; }
+.vertical > .split-grip { cursor: row-resize; }
+.split-grip:hover, .split-grip:active { background: color-mix(in srgb, var(--accent) 22%, transparent); border-radius: 5px; }
+.dock-stack { flex: 1 1 0%; display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); overflow: hidden; }
+.dock-stack.focused { border-color: var(--line-strong); }
+.dock-stack.focused .dock-head { background: var(--surface-high); }
+.dock-head { height: 36px; flex: 0 0 36px; display: flex; align-items: stretch; border-bottom: 1px solid var(--line); min-width: 0; }
+.dock-tabs { flex: 1 1 auto; display: flex; overflow-x: auto; scrollbar-width: none; align-items: stretch; min-width: 0; padding: 3px; gap: 2px; }
+.dock-tabs::-webkit-scrollbar { display: none; }
+.dock-tab { background: transparent; border-color: transparent; color: var(--muted); max-width: 180px; min-width: 0; padding: 4px 11px; text-overflow: ellipsis; overflow: hidden; font-size: 11px; font-weight: 600; }
+.dock-tab:hover { background: var(--surface-hover); }
+.dock-tab.active { background: var(--surface); color: var(--fg); border-color: var(--line); }
+.expand-btn { flex: 0 0 33px; border: none; border-left: 1px solid var(--line); border-radius: 0; background: transparent; font-size: 14px; color: var(--muted); }
+.dock-content { flex: 1 1 0%; min-height: 0; min-width: 0; display: flex; position: relative; overflow: hidden; }
+.dock-stack.drop-target::after {
+  content: ""; position: absolute; z-index: 30; pointer-events: none;
+  border-radius: 7px;
+}
+.dock-stack.drop-target[data-drop-zone="center"]::after {
+  inset: 4px; border: 2px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+.dock-stack.drop-target[data-drop-zone="left"]::after,
+.dock-stack.drop-target[data-drop-zone="right"]::after {
+  top: 4px; bottom: 4px; width: 3px;
+  background: var(--accent);
+}
+.dock-stack.drop-target[data-drop-zone="left"]::after { left: 2px; }
+.dock-stack.drop-target[data-drop-zone="right"]::after { right: 2px; }
+.dock-stack.drop-target[data-drop-zone="top"]::after,
+.dock-stack.drop-target[data-drop-zone="bottom"]::after {
+  left: 4px; right: 4px; height: 3px;
+  background: var(--accent);
+}
+.dock-stack.drop-target[data-drop-zone="top"]::after { top: 2px; }
+.dock-stack.drop-target[data-drop-zone="bottom"]::after { bottom: 2px; }
+.split-grip.drop-target::after {
+  content: ""; display: block; position: absolute; z-index: 30; pointer-events: none;
+  background: var(--accent); border-radius: 3px;
+}
+.horizontal > .split-grip.drop-target::after { top: 0; bottom: 0; left: 1px; right: 1px; }
+.vertical > .split-grip.drop-target::after { left: 0; right: 0; top: 1px; bottom: 1px; }
+.workspace.is-maximized .dock-stack:not(.maximized), .workspace.is-maximized .split-grip { visibility: hidden; }
+.workspace.is-maximized .dock-stack.maximized {
+  position: absolute; inset: 6px; z-index: 10; width: auto; height: auto;
+  flex: none; margin: 0; visibility: visible;
+}
+html, body { overflow: hidden; }
+.runner-root, .formatter-root, .params-root, .command-results { scrollbar-gutter: stable; overflow-anchor: none; }
+.format-row, .format-input, .format-note, .run-stats, .param-intro { flex-shrink: 0; }

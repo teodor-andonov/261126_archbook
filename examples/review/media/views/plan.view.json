@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1, "type": "view", "id": "plan", "name": "Canopy plan",
+  "models": ["canopy", "frame"],
+  "camera": { "projection": "orthographic", "position": [100, 75, 420], "target": [100, 75, 0], "up": [0, 1, 0], "verticalSize": 265 },
+  "style": { "background": "#f3f4f0", "surface": "#bfc8bd", "edge": "#34443c", "edges": true, "opacity": 1 },
+  "annotations": [{ "type": "label", "at": [100, 75, 10], "text": "Roof opening" }]
+}

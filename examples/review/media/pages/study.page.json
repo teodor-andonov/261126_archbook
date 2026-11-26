@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1, "type": "page", "id": "study", "name": "Canopy Study",
+  "width": 297, "height": 210, "units": "mm", "background": "#f3f4f0",
+  "elements": [
+    { "id": "title", "type": "text", "x": 12, "y": 12, "width": 270, "height": 18, "text": "Canopy study", "size": 9, "color": "#20332c" },
+    { "id": "line", "type": "line", "x": 12, "y": 34, "width": 273, "height": 0.6, "color": "#829589" },
+    { "id": "perspective", "type": "view", "x": 12, "y": 43, "width": 155, "height": 130, "viewId": "overview", "fit": "contain" },
+    { "id": "plan", "type": "view", "x": 172, "y": 43, "width": 113, "height": 130, "viewId": "plan", "fit": "contain" },
+    { "id": "caption", "type": "text", "x": 12, "y": 185, "width": 270, "height": 12, "text": "Curved canopy / support finishes and roof opening", "size": 4, "color": "#53675c" }
+  ]
+}

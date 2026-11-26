@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#20342d">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./archbook.svg" type="image/svg+xml">
+  <title>Archbook</title>
+</head>
+<body>
+  <header class="app-header">
+    <div class="identity"><img src="./archbook.svg" alt="" width="28" height="28"><strong>Archbook</strong><span id="project-name"></span></div>
+    <div class="top-actions"><button id="open-project">Open project</button><button id="show-commands" title="Ctrl+Shift+P">Commands <kbd>Ctrl ⇧ P</kbd></button></div>
+  </header>
+  <main id="workspace" class="workspace" aria-label="Workspace"></main>
+  <footer class="status-bar"><span id="status" aria-live="polite">Ready</span><span id="version"></span></footer>
+  <dialog id="popup"><div class="popup-header"><h2></h2><button aria-label="Close popup">×</button></div><div class="popup-body"></div></dialog>
+  <script type="module" src="/src/app/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,91 @@
+import { modelEngine } from './engines.js';
+import { readRhino } from './rhino-source.js';
+
+function publicRecord(modelId, record) {
+  const { shape, ...data } = record;
+  return { role: 'result', type: 'object', attributes: {}, relationships: {}, ...data, modelId };
+}
+
+export function createEvaluator(importSource, exportRhino) {
+  let accepted;
+  return async ({ action, payload }) => {
+    if (action === 'build') {
+      const start = performance.now();
+      const engine = payload.engine === 'rhino' ? undefined : await modelEngine(payload.engine);
+      const previous = accepted;
+      let records;
+      if (engine) {
+        const source = await importSource(payload.code);
+        if (typeof source.build !== 'function') throw new Error('A model must export build({ cad, parameters, assignments, inputs }).');
+        const invalid = await source.validate?.(payload.parameters);
+        if (invalid) throw new Error(String(invalid));
+        const inputs = {};
+        for (const [name, input] of Object.entries(payload.inputs)) {
+          inputs[name] = { records: input.records, geometry: {} };
+          for (const [id, step] of Object.entries(input.geometry)) {
+            inputs[name].geometry[id] = await engine.importStep(step);
+          }
+        }
+        records = await source.build({ cad: engine.cad, parameters: payload.parameters, assignments: payload.assignments, inputs, scope: payload.scope });
+      } else {
+        records = await readRhino(payload.bytes, payload.units, payload.upAxis, payload.companions);
+      }
+      if (!Array.isArray(records) || records.some((record) => typeof record.id !== 'string' || !record.id)) {
+        throw new Error('A model must return an array of records with nonempty IDs.');
+      }
+      if (new Set(records.map(({ id }) => id)).size !== records.length) throw new Error('Duplicate object IDs in model: ' + payload.id);
+      const computeMs = performance.now() - start;
+      const next = { records, engine, payload };
+      const preview = previewRecords(next, payload.tolerance);
+      accepted = next;
+      for (const { shape } of previous?.records ?? []) {
+        if (shape?.dispose) shape.dispose();
+        else shape?.delete?.();
+      }
+      return {
+        ...preview, computeMs, missingAssignments: Object.keys(payload.assignments).filter((id) => !records.some((record) => record.id === id)),
+        diagnostics: records.flatMap(({ id, diagnostic }) => diagnostic ? [{ id, message: diagnostic }] : []),
+      };
+    }
+    if (!accepted) throw new Error('Build the model first.');
+    if (action === 'preview') return previewRecords(accepted, payload.tolerance);
+    if (action === 'geometry') {
+      if (!accepted.engine) return accepted.payload.companions;
+      const result = {};
+      for (const { id, shape } of accepted.records) {
+        if (shape && (!payload.ids || payload.ids.includes(id))) result[id] = await accepted.engine.exportStep([shape]);
+      }
+      return result;
+    }
+    if (!accepted.engine) throw new Error('Reference geometry is already a project source.');
+    const start = performance.now();
+    const objects = accepted.records.filter(({ shape }) => shape);
+    if (!objects.length) throw new Error('The model has no exportable geometry.');
+    if (action === 'step') {
+      const shapes = objects.map(({ shape }) => shape);
+      const keys = objects.map(({ id }, index) => ({ id, key: 'archbook-' + (index + 1) }));
+      const data = await accepted.engine.exportStep(shapes, keys.map(({ key }) => key));
+      const parts = [];
+      for (const { shape } of objects) parts.push(await accepted.engine.exportStep([shape]));
+      return { data, keys, parts, exportMs: performance.now() - start };
+    }
+    if (action === '3dm') {
+      const entries = [];
+      for (const record of objects) {
+        entries.push({ record: publicRecord(accepted.payload.id, record), step: await accepted.engine.exportStep([record.shape]) });
+      }
+      const data = await exportRhino(entries, accepted.payload.units, accepted.payload.upAxis);
+      return { data, exportMs: performance.now() - start };
+    }
+    throw new Error('Unknown model operation: ' + action);
+  };
+}
+
+function previewRecords(result, tolerance) {
+  const start = performance.now();
+  const records = result.records.map((record) => ({
+    ...publicRecord(result.payload.id, record),
+    parts: record.shape ? [result.engine.mesh(record.shape, tolerance)] : record.parts ?? [],
+  }));
+  return { records, tessellationMs: performance.now() - start };
+}

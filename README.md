@@ -1,18 +1,27 @@
 # Archbook
 
-Archbook is a file-first workspace for computational architectural design and presentation. This repository contains the application and its development fixtures. Architectural projects live in their own folders.
+Archbook is a local Chromium workspace for computational architectural design and presentation. This repository contains the application and a synthetic Canopy Study. Each architectural project lives in its own folder.
 
+- [Review guide](docs/review-guide.md)
 - [Application definition](docs/archbook-application-definition.md)
-- [Archbook 01 prototype brief](docs/archbook-01-prototype-brief.md)
-- [Implementation plan](docs/implementation-plan.md)
+- [Original prototype brief](docs/archbook-01-prototype-brief.md)
+- [Prototype 01 implementation and verification](docs/implementation-plan.md)
 
-## Run the initial project discovery check
+## Development
 
-Use Node.js to inspect the synthetic fixture and run the tests. The starter has zero npm dependencies.
+Use Node.js 22.18 or newer. Open the development URL in desktop Chromium or Edge.
 
 ```powershell
-node src/cli/inspect-project.js examples/discovery
+npm ci
+npm run dev
 npm test
 ```
 
-The inspection command reads project and model descriptors, discovers nested packages, and reports invalid descriptors, duplicate IDs and unresolved model input references. It exits with a failure code if it finds errors. The PWA, model execution and presentation tools are future increments.
+To build a local Windows review package and the independent runtime:
+
+```powershell
+npm run build
+npm run package
+```
+
+`npm run preview -- --port 4387` serves the production build. Run `npm run verify:browser` against that build for the integrated browser workflow. Outputs and screenshots are written to `output/playwright/`.

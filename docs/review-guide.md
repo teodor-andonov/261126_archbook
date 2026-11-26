@@ -1,0 +1,33 @@
+# Archbook 01 review
+
+## Start the app
+
+Run **Launch Archbook.cmd** in the extracted Windows review folder and keep the launcher open. It serves the packaged app at **http://localhost:4173/**. Use desktop Chrome or Edge. Install Archbook from the browser's app menu if you want a standalone window.
+
+Choose **Open project** and select **Canopy Study** beside the launcher. Alternatively, **Copy sample project to an empty folder** in Commands creates a separate working copy. Press **Ctrl+Shift+P** to find commands and panels.
+
+## Walk through the sample
+
+1. Open **Model Controls**. Choose **Canopy study** and use **With dependencies**. Approve running the included synthetic model source. This loads the 3DM reference and its declared STEP companion and builds the SMLib model.
+2. Choose **Edge frame**, then **Rebuild** to run Replicad. For both models, try **Export STEP** and **Export 3DM**. The combined STEP uses named objects. The sidecar contains the typed records and links to individually keyed STEP geometry. The 3DM stores object data in Rhino User Text.
+3. In **Object Explorer**, select **Support 2** and inspect it in **Inspector**. Change **Finish**, use **Assign**, then rebuild Canopy study. The assignment is saved under its stable object ID. Inspect the grouped area result as well; it has properties and a source relationship without geometry.
+4. Activate **Canopy overview** in the Viewer. Use **Open saved view** to edit camera, visibility, style and diagram settings. Choose **Save** before exporting. The review sample includes a plan and a perspective view with camera, labels and finish colours.
+5. Open the saved **Canopy Study** page. Move or resize an element, adjust text or choose one of the linked views, save, and export PNG and PDF. The source remains a readable page definition under `media/pages/`. Outputs appear in the project `outputs/` folder.
+6. For the downstream exact operation, choose **Clearance study** and **With dependencies**. It intersects an exported support with a clearance zone and publishes the overlap volume.
+
+The review fixture uses millimetres and Z-up. Project-specific Arena algorithms and USD exports are deferred. The 3DM converter currently covers the fixture's planar and nonperiodic NURBS BReps. Unsupported analytic surfaces, degenerate edges or topology failures produce a diagnostic. A reference lacking a saved mesh can be previewed using its declared STEP companion.
+
+## Independent execution
+
+Extract **Archbook Runtime.zip** directly into the project's `.archbook/runtime/` so that `.archbook/runtime/runtime.json` exists. Use Node 22.18 or newer. On Windows the runner looks for Chrome and Edge at common install locations. Point `ARCHBOOK_CHROMIUM` at a different executable if needed.
+
+From the project folder in PowerShell:
+
+```powershell
+node .agents/skills/archbook/scripts/setup.mjs
+node .agents/skills/archbook/scripts/run.mjs project.inspect
+$batch = '[["model.rebuildDependencies","canopy"],["model.rebuild","frame"],["model.inspect","canopy"],["view.export","overview",1400,1000],["page.export","study","pdf",150]]'
+$batch | node .agents/skills/archbook/scripts/run.mjs batch --stdin
+```
+
+The agent runtime reads the same model sources and uses the same presentation renderer through its own Chromium process. A build is retained only within its process, so include any build required for a later inspection or export in the batch.
