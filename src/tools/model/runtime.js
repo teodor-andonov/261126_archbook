@@ -75,9 +75,6 @@ export function createRuntime(initialProject, createWorker, compile, notify = ()
     }
     const order = [];
     visit(id, [], order);
-    if (dependencies) {
-      for (const target of order.slice(0, -1)) if (!await fresh(target)) await rebuild(target, { tolerance });
-    }
     const model = byId(project, 'model', id);
     const d = model.descriptor;
     if (d.engine !== 'rhino' && project.project.units && project.project.units !== 'mm') throw new Error('Computational models in this build use millimetres.');
@@ -85,9 +82,26 @@ export function createRuntime(initialProject, createWorker, compile, notify = ()
     const ticket = ++s.ticket;
     s.pending?.close();
     s.pending = undefined;
+    s.dependency = undefined;
     let worker;
+    const checkTicket = () => {
+      if (s.ticket !== ticket) throw new Error('Build was cancelled or superseded.');
+    };
     announce(id, { status: 'building', error: undefined });
     try {
+      if (dependencies) {
+        for (const target of order.slice(0, -1)) {
+          const current = await fresh(target);
+          checkTicket();
+          if (!current) {
+            const operation = rebuild(target, { tolerance });
+            s.dependency = { id: target, ticket: state(target).ticket };
+            try { await operation; }
+            finally { if (s.ticket === ticket) s.dependency = undefined; }
+          }
+        }
+        checkTicket();
+      }
       const source = await modelSource(project, model);
       const inputs = {};
       const versions = {};
@@ -140,17 +154,22 @@ export function createRuntime(initialProject, createWorker, compile, notify = ()
     }
   }
 
+  function cancel(id) {
+    const s = state(id);
+    const dependency = s.dependency;
+    s.dependency = undefined;
+    s.ticket++;
+    s.pending?.close();
+    s.pending = undefined;
+    if (dependency && state(dependency.id).ticket === dependency.ticket) cancel(dependency.id);
+    announce(id, { status: 'cancelled' });
+  }
+
   return {
     states,
     fresh,
     rebuild,
-    cancel(id) {
-      const s = state(id);
-      s.ticket++;
-      s.pending?.close();
-      s.pending = undefined;
-      announce(id, { status: 'cancelled' });
-    },
+    cancel,
     async refresh(updatedProject) {
       project = updatedProject;
       for (const [id, s] of states) {

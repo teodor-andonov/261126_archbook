@@ -3,6 +3,7 @@ import { cp, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { nodeProjectFiles } from '../src/cli/node-project-files.js';
 import { openProject, saveDraft } from '../src/tools/project/project.js';
 import { createRuntime } from '../src/tools/model/runtime.js';
@@ -44,4 +45,30 @@ test('preview reuses accepted native work and cancellation or edits cannot repla
   await files.write(path, '{ "width": 8 }');
   await assert.rejects(saveDraft(files, path, original, '{ "width": 9 }'), /changed on disk/);
   await assert.rejects(runtime.exportModel('frame', 'step'), /Rebuild/);
+});
+
+test('cancelling a dependency build stops the active child before the target starts', async (t) => {
+  const files = nodeProjectFiles(fileURLToPath(new URL('../examples/review/', import.meta.url)));
+  const project = await openProject(files);
+  let counter = 0;
+  let unblock;
+  let markStarted;
+  const started = new Promise((resolve) => { markStarted = resolve; });
+  const runtime = createRuntime(project, () => {
+    counter++;
+    return {
+      run() { markStarted(); return new Promise((resolve) => { unblock = resolve; }); },
+      close() {},
+    };
+  }, async () => '');
+  t.after(() => runtime.close());
+  const pending = runtime.rebuild('canopy', { dependencies: true });
+  const cancelled = assert.rejects(pending, /cancelled|superseded/);
+  await started;
+  runtime.cancel('canopy');
+  unblock({ records: [], tessellationMs: 0 });
+  await cancelled;
+  assert.equal(counter, 1);
+  assert.equal(runtime.states.get('reference').status, 'cancelled');
+  assert.equal(runtime.states.get('canopy').status, 'cancelled');
 });

@@ -148,7 +148,7 @@ export function createScene(upAxis = 'Z', canvas) {
     clear();
     data = view;
     scene.background = new THREE.Color(view.style?.background ?? '#f2f4ef');
-    const wanted = view.models?.length ? new Set(view.models) : null;
+    const wanted = Array.isArray(view.models) ? new Set(view.models) : null;
     const hidden = new Set([...(view.hidden ?? []), ...(interactive.hidden ?? [])].map((ref) => typeof ref === 'string' ? ref : objectKey(ref)));
     const selected = new Set((interactive.selection ?? []).map(objectKey));
     records.forEach((record, index) => {
