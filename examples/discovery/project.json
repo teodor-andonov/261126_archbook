@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "id": "discovery-fixture",
+  "name": "Project Discovery Fixture",
+  "units": "mm",
+  "upAxis": "Z"
+}

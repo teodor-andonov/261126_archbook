@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "id": "envelope",
+  "name": "Envelope",
+  "engine": "rhino"
+}

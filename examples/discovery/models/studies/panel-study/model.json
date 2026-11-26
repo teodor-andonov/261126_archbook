@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "id": "panel-study",
+  "name": "Panel Study",
+  "engine": "smlib",
+  "inputs": { "envelope": "envelope" }
+}

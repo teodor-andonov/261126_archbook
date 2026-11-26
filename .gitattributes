@@ -1,0 +1,3 @@
+# Keep the two workshop documents byte-for-byte in Git.
+docs/archbook-application-definition.md -text
+docs/archbook-01-prototype-brief.md -text
