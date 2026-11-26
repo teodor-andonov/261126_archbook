@@ -117,6 +117,7 @@ document.addEventListener('keydown', (event) => {
 });
 document.querySelector('#show-commands').onclick = () => run('panel.commands.popup');
 document.querySelector('#open-project').onclick = () => run('project.open');
+document.querySelector('#show-editor').onclick = () => run('panel.editor.open');
 
 function ask(title, fields, action = 'Continue') {
   closePopup();

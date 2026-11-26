@@ -4,7 +4,7 @@
 
 Run **Launch Archbook.cmd** in the extracted Windows review folder and keep the launcher open. It serves the packaged app at **http://localhost:4173/**. Use desktop Chrome or Edge. Install Archbook from the browser's app menu if you want a standalone window.
 
-Choose **Open project** and select **Canopy Study** beside the launcher. Alternatively, **Copy sample project to an empty folder** in Commands creates a separate working copy. Press **Ctrl+Shift+P** to find commands and panels.
+Choose **Open project** and select **Canopy Study** beside the launcher. Alternatively, **Copy sample project to an empty folder** in Commands creates a separate working copy. Press **Ctrl+Shift+P** to find commands and panels. Use **Editor** in the top bar, then **Open file**, or double-click models/canopy/main.js in Project Explorer.
 
 ## Walk through the sample
 

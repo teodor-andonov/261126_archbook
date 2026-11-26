@@ -18,3 +18,15 @@ The review target is the locally packaged browser application and its independen
 - The independent runtime check extracts the release outside the development checkout and executes a fresh build/query/render batch.
 
 See the [review guide](review-guide.md) for operations and supported scope.
+
+## Review status against the brief
+
+The local build exercises the complete synthetic design-to-sheet workflow. The following brief items still have implementation or acceptance work.
+
+| Area | Review status |
+|---|---|
+| Rhino input and exchange | The browser reads and previews supported 3DM objects. Exact downstream modelling uses a declared STEP companion. Importing a new Rhino model currently requires placing its files and writing its descriptor. Direct conversion from the source 3DM into SMLib is still absent. Browser 3DM export is verified for the synthetic planar and nonperiodic NURBS cases. |
+| Editor and Inspector | The Editor opens and saves multiple syntax-highlighted files. JSON is checked on save and JavaScript errors surface during rebuild. Inline diagnostics are absent. Inspector supports model objects and assignments. Resource and page/view element inspection is still missing. |
+| View and page authoring | Saved cameras, analytical colours, labels, primitives and linked page exports work. Filters, highlights and detailed annotation editing still rely on JSON fields. On-canvas placement/editing and leader/curve authoring are incomplete. Page movement and resizing snap to a grid. Alignment guides and alignment to other elements are absent. |
+| Agent and browser acceptance | Verified independent setup, build, query and rendering with the bundled fixture. Authoring a new view and page from agent-edited project files and reopening them in the PWA still needs an end-to-end acceptance run. The native OS picker, installed-app launch and all ten panels' docking interactions still need hands-on verification. |
+| Agreed deferrals | Arena project development, USD-BRep and hosted deployment belong to later cycles. |

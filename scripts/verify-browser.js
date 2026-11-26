@@ -35,6 +35,12 @@ try {
   await page.keyboard.press('Escape');
   await command('Copy sample project to an empty folder');
   await waitStatus(/Opened Canopy Study/);
+  await page.locator('#show-editor').click();
+  const editor = page.locator('[data-panel=editor]');
+  await editor.getByRole('button', { name: 'Open file', exact: true }).waitFor();
+  await page.locator('[data-panel=project] [title="models/canopy/main.js"]').dblclick();
+  await editor.locator('.cm-content').waitFor();
+  assert.match(await editor.locator('.cm-content').textContent(), /export function build/);
   await command('Open Model Controls');
   const model = page.locator('[data-panel=model]');
   for (const [id, count] of [['canopy', 4], ['frame', 2]]) {

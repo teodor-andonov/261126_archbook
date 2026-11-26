@@ -36,10 +36,14 @@ function projectExplorer(panel, app) {
     };
     tree.replaceChildren(...p.tree.filter(({ path }) => ![...collapsed].some((prefix) => path.startsWith(prefix + '/'))).map(({ path, name, kind }) => {
       const marker = modelFolders.has(path) ? '◇' : resources.has(path) ? '▤' : kind === 'file' ? '·' : collapsed.has(path) ? '▸' : '▾';
-      const entry = button(marker + '  ' + name, () => {
+      const entry = button(marker + '  ' + name, (event) => {
         selected = path;
-        if (kind === 'directory' && !modelFolders.has(path)) open(path);
-        else update();
+        if ((kind === 'directory' && !modelFolders.has(path)) || event.detail === 0) {
+          open(path);
+          return;
+        }
+        for (const row of tree.querySelectorAll('.tree-entry.selected')) row.classList.remove('selected');
+        entry.classList.add('selected');
       }, 'tree-entry' + (path === selected ? ' selected' : ''));
       entry.ondblclick = () => { if (kind !== 'directory' || modelFolders.has(path)) open(path); };
       entry.style.paddingLeft = (10 + path.split('/').length * 11) + 'px';
@@ -204,7 +208,8 @@ function editor(panel, app) {
   const tabs = toolbar();
   const host = el('div', 'code-host');
   const status = el('div', 'panel-status');
-  panel.append(toolbar(button('Save', () => app.run('editor.save'), 'primary'), button('Reload', () => app.run('editor.reload')),
+  panel.append(toolbar(button('Open file', () => app.run('editor.open')),
+    button('Save', () => app.run('editor.save'), 'primary'), button('Reload', () => app.run('editor.reload')),
     button('Close file', () => app.run('editor.close'))), tabs, host, status);
   let active;
   let view;
