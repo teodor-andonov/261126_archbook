@@ -18,7 +18,7 @@ export function createCommands() {
 export function createContext() {
   const listeners = new Set();
   const state = {
-    activeModel: null, activeView: null, activePage: null, selection: [],
+    activeModel: null, activeView: null, activePage: null, selection: null,
     hidden: new Set(), isolated: false, messages: [], revisions: {},
   };
   return {

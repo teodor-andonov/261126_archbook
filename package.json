@@ -18,6 +18,7 @@
     "@codemirror/lang-json": "6.0.2",
     "codemirror": "6.0.2",
     "esbuild-wasm": "0.28.2",
+    "lucide": "1.81.0",
     "pdf-lib": "1.17.1",
     "playwright": "1.65.1",
     "replicad": "1.2.1",

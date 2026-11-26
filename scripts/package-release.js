@@ -29,7 +29,7 @@ for (const [path, value] of Object.entries(skillFiles)) {
 }
 const notices = join(packageRoot, 'notices');
 await mkdir(notices, { recursive: true });
-for (const name of ['@classcad/smlibwasm', 'replicad', 'replicad-opencascadejs', 'rhino3dm', 'three', 'pdf-lib', 'esbuild-wasm']) {
+for (const name of ['@classcad/smlibwasm', 'replicad', 'replicad-opencascadejs', 'rhino3dm', 'three', 'pdf-lib', 'esbuild-wasm', 'lucide']) {
   for (const entry of await readdir(join('node_modules', name))) {
     if (/^(license|notice|copying|ofl)/i.test(entry)) await cp(join('node_modules', name, entry), join(notices, name.replace(/[^\w.-]/g, '_') + '-' + entry));
   }

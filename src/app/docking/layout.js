@@ -1,3 +1,5 @@
+import { Box, CodeXml, Command, FileText, FolderTree, Layers3, PanelRight, ScanLine, SlidersHorizontal, Terminal, X } from 'lucide';
+import { el, icon, iconButton } from '../dom.js';
 import {
   PANEL_IDS, defaultLayout, isValidLayout, findStack, stackContaining,
   movePanel, allStacks, revealPanel, closePanel,
@@ -9,13 +11,11 @@ const LABELS = {
   editor: "Editor", model: "Model Controls", view: "View Editor", page: "Page Editor",
   console: "Console", commands: "Commands",
 };
-const STORAGE_KEY = "archbook:layout-v1";
-const el = (tag, className, text) => {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text != null) node.textContent = text;
-  return node;
+const GLYPHS = {
+  project: FolderTree, objects: Layers3, viewer: Box, inspector: PanelRight, editor: CodeXml,
+  model: SlidersHorizontal, view: ScanLine, page: FileText, console: Terminal, commands: Command,
 };
+const STORAGE_KEY = 'archbook:layout-v1';
 const editable = target => target?.closest?.("input, textarea, select, [contenteditable='true'], .cm-editor");
 
 export function createWorkspace(host, panels, onFocus = () => {}) {
@@ -112,12 +112,15 @@ export function createWorkspace(host, panels, onFocus = () => {}) {
     const tabs = el("div", "dock-tabs");
     tabs.setAttribute("role", "tablist");
     for (const panel of node.tabs) {
-      const button = el("button", "dock-tab" + (node.active === panel ? " active" : ""), LABELS[panel]);
+      const tab = el('div', 'dock-tab-item');
+      tab.setAttribute('role', 'presentation');
+      const button = el('button', 'dock-tab' + (node.active === panel ? ' active' : ''));
+      button.append(icon(GLYPHS[panel]), el('span', 'dock-tab-label', LABELS[panel]));
       button.type = "button";
       button.draggable = true;
       button.setAttribute("role", "tab");
       button.setAttribute("aria-selected", String(node.active === panel));
-      button.title = "Drag to dock; click to select";
+      button.title = LABELS[panel] + " · Drag to move";
       button.addEventListener("click", () => {
         updateTab(node.id, panel);
         button.focus({ preventScroll: true });
@@ -133,21 +136,22 @@ export function createWorkspace(host, panels, onFocus = () => {}) {
         clearHighlight();
         document.body.classList.remove("dragging-panel");
       });
-      tabs.append(button);
+      button.addEventListener('keydown', (event) => {
+        if (event.key !== 'Delete') return;
+        event.preventDefault();
+        closeTab(panel, node.id);
+      });
+      const close = iconButton(X, 'Close ' + LABELS[panel], () => closeTab(panel, node.id), 'dock-tab-close');
+      close.tabIndex = -1;
+      tab.append(button, close);
+      tabs.append(tab);
     }
-    const expand = el("button", "expand-btn", maximizedId === node.id ? "↙" : "⛶");
-    expand.type = "button";
-    expand.title = "Maximise / restore box (Space)";
-    expand.setAttribute("aria-label", "Maximise or restore this box");
-    expand.addEventListener("click", () => { focus(node.id); toggleMaximize(); });
-    header.addEventListener("dblclick", event => {
-      if (event.target.closest("button")) return;
-      focus(node.id); toggleMaximize();
+    header.addEventListener('dblclick', (event) => {
+      if (event.target.closest('button')) return;
+      focus(node.id);
+      toggleMaximize();
     });
-    const close = el("button", "expand-btn", "×");
-    close.setAttribute("aria-label", "Close active panel");
-    close.addEventListener("click", () => remove(node.active));
-    header.append(tabs, expand, close);
+    header.append(tabs);
 
     const content = el("div", "dock-content");
     content.append(panels[node.active]);
@@ -196,7 +200,6 @@ export function createWorkspace(host, panels, onFocus = () => {}) {
       const isMax = maximizedId === root.dataset.stack;
       root.classList.toggle("maximized", isMax);
       root.inert = Boolean(maximizedId && !isMax);
-      root.querySelector(".expand-btn").textContent = isMax ? "↙" : "⛶";
     }
     document.dispatchEvent(new Event("workspace:presentation"));
   }
@@ -223,10 +226,11 @@ export function createWorkspace(host, panels, onFocus = () => {}) {
     maximizedId = maximizedId === focusedId ? null : focusedId;
     syncPresentation();
   }
-  function activate(panel) {
+  function activate(panel, preferredPanel, zone) {
     const target = stackContaining(layout, panel);
     if (!target) {
-      layout = revealPanel(layout, panel, focusedId);
+      const preferred = preferredPanel && stackContaining(layout, preferredPanel)?.id;
+      layout = revealPanel(layout, panel, preferred || focusedId, zone);
       focusedId = stackContaining(layout, panel)?.id;
       maximizedId = null;
       persist(); render();
@@ -242,6 +246,12 @@ export function createWorkspace(host, panels, onFocus = () => {}) {
     layout = closePanel(layout, panel);
     persist(); render();
   }
+  function closeTab(panel, stackId) {
+    remove(panel);
+    const root = [...host.querySelectorAll('.dock-stack')].find((node) => node.dataset.stack === stackId)
+      ?? host.querySelector('.dock-stack.focused');
+    root?.querySelector('.dock-tab.active')?.focus({ preventScroll: true });
+  }
   function reset() {
     layout = defaultLayout();
     focusedId = "s1"; maximizedId = null;
@@ -249,7 +259,7 @@ export function createWorkspace(host, panels, onFocus = () => {}) {
   }
   document.addEventListener("keydown", event => {
     if (event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey) return;
-    if (document.querySelector("dialog[open]") || editable(event.target) || event.isComposing) return;
+    if (document.querySelector("dialog[open], .context-menu:popover-open") || editable(event.target) || event.isComposing) return;
     if (event.key === "Tab" && (!event.target.closest?.("button, a") || event.target.closest?.(".dock-tab"))) {
       const stack = findStack(layout, focusedId);
       if (stack && stack.tabs.length > 1) {

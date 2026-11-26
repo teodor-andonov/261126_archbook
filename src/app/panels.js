@@ -1,10 +1,18 @@
+import {
+  ArrowDownToLine, Box, Camera, CircleStop, Copy, Download,
+  Eye, EyeOff, File, FileCode, FileText, Focus, Folder, FolderOpen, FolderPlus,
+  GitFork, Move, Play, Plus, RefreshCw, RotateCcw, Save, Scan, SquarePlus, Trash2, X,
+} from 'lucide';
 import { basicSetup, EditorView } from 'codemirror';
 import { javascript } from '@codemirror/lang-javascript';
 import { json } from '@codemirror/lang-json';
 import { byId, sourcePath } from '../tools/project/project.js';
 import { readJSON } from '../tools/project/files.js';
-import { button, el, field, group, input, jsonInput, select, toolbar } from './dom.js';
+import { button, el, field, group, icon, iconButton, input, jsonInput, select, toolbar } from './dom.js';
 import { buildPagePanel } from './page-panel.js';
+import { pageProperties } from './page-properties.js';
+import { selectedObjects, selectedPage } from './selection.js';
+import { showMenu } from './context-menu.js';
 import { createScene, defaultCamera, objectKey } from './scene.js';
 
 function message(panel, text) {
@@ -13,51 +21,87 @@ function message(panel, text) {
 
 function projectExplorer(panel, app) {
   const { state, run } = app;
-  const top = toolbar(button('Open', () => run('project.open')), button('New', () => run('project.create')),
-    button('Refresh', () => run('project.refresh')));
+  const createFolder = iconButton(FolderPlus, 'New folder', () => run('project.folder'));
+  const createModel = iconButton(SquarePlus, 'New model', () => run('model.new'));
+  const refresh = iconButton(RefreshCw, 'Refresh project', () => run('project.refresh'));
+  const top = toolbar(createFolder, createModel, refresh);
   const title = el('div', 'project-name');
   const tree = el('div', 'tree');
-  const menu = toolbar();
-  panel.append(top, title, tree, menu);
+  panel.append(top, title, tree);
   const collapsed = new Set(['.agents', '.archbook', 'outputs']);
-  let selected;
-  return function update() {
-    const p = state.project;
-    title.textContent = p?.project.name ?? 'No project open';
-    if (!p) { tree.replaceChildren(); menu.replaceChildren(); return; }
-    const modelFolders = new Map(p.models.map(({ path, descriptor }) => [path.slice(0, -'/model.json'.length), descriptor.id]));
-    const resources = new Map(Object.entries(p.resources).flatMap(([type, entries]) => entries.map(({ path, descriptor }) => [path, [type, descriptor.id]])));
-    const open = (path) => {
+  let previousProject;
+  let pagePaths = new Map();
+
+  function drawTree(project) {
+    const modelFolders = new Map(project.models.map(({ path, descriptor }) => [path.slice(0, -'/model.json'.length), descriptor.id]));
+    const resources = new Map(Object.entries(project.resources).flatMap(([type, entries]) =>
+      entries.map(({ path, descriptor }) => [path, [type, descriptor.id]])));
+    pagePaths = new Map(project.resources.page.map(({ path, descriptor }) => [descriptor.id, path]));
+
+    function open(path, kind) {
       if (modelFolders.has(path)) return run('model.activate', modelFolders.get(path));
       if (resources.has(path)) return run(resources.get(path)[0] + '.open', resources.get(path)[1]);
-      if (p.tree.find((item) => item.path === path)?.kind === 'file') return run('editor.open', path);
+      if (kind === 'file') return run('editor.open', path);
       collapsed.has(path) ? collapsed.delete(path) : collapsed.add(path);
-      update();
-    };
-    tree.replaceChildren(...p.tree.filter(({ path }) => ![...collapsed].some((prefix) => path.startsWith(prefix + '/'))).map(({ path, name, kind }) => {
-      const marker = modelFolders.has(path) ? '◇' : resources.has(path) ? '▤' : kind === 'file' ? '·' : collapsed.has(path) ? '▸' : '▾';
-      const entry = button(marker + '  ' + name, (event) => {
-        selected = path;
-        if ((kind === 'directory' && !modelFolders.has(path)) || event.detail === 0) {
-          open(path);
-          return;
-        }
-        for (const row of tree.querySelectorAll('.tree-entry.selected')) row.classList.remove('selected');
-        entry.classList.add('selected');
-      }, 'tree-entry' + (path === selected ? ' selected' : ''));
-      entry.ondblclick = () => { if (kind !== 'directory' || modelFolders.has(path)) open(path); };
-      entry.style.paddingLeft = (10 + path.split('/').length * 11) + 'px';
+      drawTree(project);
+      markSelected();
+    }
+
+    tree.replaceChildren(...project.tree.filter(({ path }) => ![...collapsed].some((prefix) => path.startsWith(prefix + '/'))).map(({ path, name, kind }) => {
+      const folder = kind === 'directory';
+      const glyph = modelFolders.has(path) ? Box : resources.has(path) ? FileText :
+        folder ? collapsed.has(path) ? Folder : FolderOpen : /\.(js|json|mjs)$/.test(path) ? FileCode : File;
+      const entry = button(name, (event) => {
+        run('selection.resource', path);
+        if ((folder && !modelFolders.has(path)) || event.detail === 0) open(path, kind);
+      }, 'tree-entry');
+      entry.prepend(icon(glyph));
+      entry.dataset.path = path;
+      entry.ondblclick = () => { if (!folder || modelFolders.has(path)) open(path, kind); };
+      const menu = (point) => {
+        run('selection.resource', path);
+        showMenu(entry, [
+          { label: 'Open', glyph: FolderOpen, action: () => open(path, kind) },
+          { label: 'Move or rename', glyph: Move, action: () => run('project.move', path), disabled: path === 'project.json' },
+          { label: 'Duplicate', glyph: Copy, action: () => run('project.duplicate', path), disabled: path === 'project.json' },
+          { label: 'Delete', glyph: Trash2, action: () => run('project.delete', path), disabled: path === 'project.json' },
+        ], point);
+      };
+      entry.oncontextmenu = (event) => {
+        event.preventDefault();
+        menu(event.detail === 0 && !event.clientX && !event.clientY ? undefined : { x: event.clientX, y: event.clientY });
+      };
+      entry.onkeydown = (event) => {
+        if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+        event.preventDefault();
+        menu();
+      };
+      entry.style.paddingLeft = (6 + (path.split('/').length - 1) * 12) + 'px';
       entry.title = path;
       return entry;
     }));
-    menu.replaceChildren(
-      button('Open entry', () => selected && open(selected)),
-      button('New folder', () => run('project.folder')),
-      button('New model', () => run('model.new')),
-      button('Move', () => selected && run('project.move', selected)),
-      button('Duplicate', () => selected && run('project.duplicate', selected)),
-      button('Delete', () => selected && run('project.delete', selected)),
-    );
+  }
+
+  function markSelected() {
+    const path = state.selection?.type === 'resource' ? state.selection.path : pagePaths.get(selectedPage(state));
+    for (const row of tree.querySelectorAll('[data-path]')) {
+      const active = row.dataset.path === path;
+      row.classList.toggle('selected', active);
+      if (active) row.setAttribute('aria-current', 'true');
+      else row.removeAttribute('aria-current');
+    }
+  }
+
+  return () => {
+    const project = state.project;
+    title.textContent = project?.project.name ?? 'No project open';
+    for (const control of [createFolder, createModel, refresh]) control.disabled = !project;
+    if (project !== previousProject) {
+      previousProject = project;
+      if (project) drawTree(project);
+      else { tree.replaceChildren(); pagePaths.clear(); }
+    }
+    markSelected();
   };
 }
 
@@ -67,10 +111,10 @@ function objectsPanel(panel, app) {
   search.placeholder = 'Search names, types and groups';
   const facet = select(['type', 'layer', 'group'], 'type');
   const results = el('div', 'tree');
-  panel.append(toolbar(search, facet), toolbar(
-    button('Isolate', () => run('selection.isolate')), button('Hide', () => run('selection.hide')),
-    button('Show all', () => run('selection.showAll')), button('Clear', () => run('selection.clear')),
-  ), results);
+  panel.append(toolbar(
+    iconButton(Eye, 'Show all objects', () => run('selection.showAll')),
+    iconButton(X, 'Clear selection', () => run('selection.clear')),
+  ), toolbar(search, facet), results);
   const update = () => {
     const query = search.value.trim().toLowerCase();
     const groups = new Map();
@@ -82,9 +126,19 @@ function objectsPanel(panel, app) {
       groups.get(title).push(record);
     }
     results.replaceChildren(...[...groups].map(([title, entries]) => group(title, ...entries.map((record) => {
-      const active = state.selection.some((selected) => objectKey(selected) === objectKey(record));
-      return button(record.name ?? record.id, (event) => run('selection.set', record, event.ctrlKey || event.metaKey || event.shiftKey),
+      const active = selectedObjects(state).some((selected) => objectKey(selected) === objectKey(record));
+      const row = button(record.name ?? record.id, (event) => run('selection.set', record, event.ctrlKey || event.metaKey || event.shiftKey),
         'tree-entry' + (active ? ' selected' : '') + (state.hidden.has(objectKey(record)) ? ' muted' : ''));
+      row.oncontextmenu = (event) => {
+        event.preventDefault();
+        if (!active) run('selection.set', record);
+        showMenu(row, [
+          { label: 'Frame selection', glyph: Focus, action: () => run('viewer.frame') },
+          { label: 'Isolate', glyph: Scan, action: () => run('selection.isolate') },
+          { label: 'Hide', glyph: EyeOff, action: () => run('selection.hide') },
+        ], event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : undefined);
+      };
+      return row;
     }))));
     if (!groups.size) results.append(el('p', 'empty', 'Build a model to inspect its objects.'));
   };
@@ -94,10 +148,24 @@ function objectsPanel(panel, app) {
 }
 
 function inspector(panel, app) {
+  const inspectPage = pageProperties(panel, app);
   return () => {
     const { state, records, run } = app;
-    const chosen = state.selection.map((ref) => records().find((r) => objectKey(r) === objectKey(ref))).filter(Boolean);
-    if (!chosen.length) { message(panel, 'Select an object in the Viewer or Object Explorer.'); return; }
+    const pageId = selectedPage(state);
+    if (pageId && state.project) {
+      inspectPage(pageId, state.selection.elementId);
+      return;
+    }
+    if (state.selection?.type === 'resource' && state.project) {
+      const path = state.selection.path;
+      const item = state.project.tree.find((entry) => entry.path === path);
+      if (item) {
+        panel.replaceChildren(group(item.name, el('p', 'muted', path), el('p', '', item.kind === 'file' ? 'File' : 'Folder')));
+        return;
+      }
+    }
+    const chosen = selectedObjects(state).map((ref) => records().find((r) => objectKey(r) === objectKey(ref))).filter(Boolean);
+    if (!chosen.length) { message(panel, 'Select an object, file, or page element.'); return; }
     const properties = chosen.length === 1 ? Object.entries(chosen[0].attributes) : Object.entries(chosen[0].attributes)
       .filter(([name, value]) => chosen.every((record) => JSON.stringify(record.attributes[name]) === JSON.stringify(value)));
     const table = el('dl', 'properties');
@@ -138,8 +206,9 @@ function viewer(panel, app) {
   const summary = el('span', 'muted');
   const views = select([['', 'Working view']], '');
   views.onchange = () => run('viewer.view', views.value || null);
-  panel.append(toolbar(button('Frame', () => run('viewer.frame')), button('Isolate', () => run('selection.isolate')),
-    button('Show all', () => run('selection.showAll')), views, summary), frame);
+  views.setAttribute('aria-label', 'Saved view');
+  panel.append(toolbar(iconButton(Focus, 'Frame selection or model', () => run('viewer.frame')),
+    iconButton(Eye, 'Show all objects', () => run('selection.showAll')), views, summary), frame);
   let stage;
   let axis;
   let active;
@@ -173,7 +242,7 @@ function viewer(panel, app) {
     };
     app.viewport = {
       snapshot: () => stage.snapshot(),
-      frame: () => { stage.frame(state.selection); stage.onChange(overlayNow); overlayNow(); },
+      frame: () => { stage.frame(selectedObjects(state)); stage.onChange(overlayNow); overlayNow(); },
       apply: (camera) => { stage.setCamera(camera); stage.onChange(overlayNow); overlayNow(); },
     };
     stage.onChange(overlayNow);
@@ -193,7 +262,7 @@ function viewer(panel, app) {
     }
     views.replaceChildren(new Option('Working view', ''), ...available.map(({ descriptor }) => new Option(descriptor.name, descriptor.id)));
     views.value = saved?.id ?? '';
-    stage.setRecords(all, saved ?? {}, state);
+    stage.setRecords(all, saved ?? {}, { ...state, selection: selectedObjects(state) });
     summary.textContent = all.length ? all.length + ' objects' : '';
     const stale = [...(state.runtime?.states ?? [])].filter(([, model]) => model.records.length && model.status !== 'ready');
     banner.textContent = !state.project ? 'Open a project or load the sample from Commands.' : !all.length
@@ -208,9 +277,10 @@ function editor(panel, app) {
   const tabs = toolbar();
   const host = el('div', 'code-host');
   const status = el('div', 'panel-status');
-  panel.append(toolbar(button('Open file', () => app.run('editor.open')),
-    button('Save', () => app.run('editor.save'), 'primary'), button('Reload', () => app.run('editor.reload')),
-    button('Close file', () => app.run('editor.close'))), tabs, host, status);
+  panel.append(toolbar(iconButton(FolderOpen, 'Open file', () => app.run('editor.open')),
+    iconButton(Save, 'Save source file', () => app.run('editor.save'), 'primary'),
+    iconButton(RefreshCw, 'Reload source file', () => app.run('editor.reload')),
+    iconButton(X, 'Close source file', () => app.run('editor.close'))), tabs, host, status);
   let active;
   let view;
   return () => {
@@ -261,7 +331,20 @@ function modelControls(panel, app) {
     const kind = select(state.project.models.map(({ descriptor }) => [descriptor.id, descriptor.name]), id);
     kind.onchange = () => run('model.activate', kind.value);
     const current = state.runtime.states.get(id);
-    panel.replaceChildren(group('Model', field('Active model', kind), el('p', 'muted', descriptor.engine + ' · ' + (current?.status ?? 'unbuilt')),
+    const actions = toolbar(
+      iconButton(Play, 'Rebuild', () => run('model.rebuild', id), 'primary'),
+      iconButton(GitFork, 'With dependencies', () => run('model.dependencies', id)),
+      iconButton(CircleStop, 'Cancel build', () => run('model.cancel', id)),
+      iconButton(Download, 'Export model', (event) => showMenu(event.currentTarget, [
+        { label: 'Export STEP', glyph: ArrowDownToLine, action: () => run('model.export', id, 'step') },
+        { label: 'Export 3DM', glyph: ArrowDownToLine, action: () => run('model.export', id, '3dm') },
+      ])),
+    );
+    if (descriptor.parameters) actions.append(
+      iconButton(Save, 'Save parameters', () => run('model.parameters')),
+      iconButton(RotateCcw, 'Reload parameters', () => run('model.reloadParameters')),
+    );
+    panel.replaceChildren(actions, group('Model', field('Active model', kind), el('p', 'muted', descriptor.engine + ' · ' + (current?.status ?? 'unbuilt')),
       ...Object.entries(descriptor.inputs ?? {}).map(([key, value]) => el('p', '', key + ' → ' + value + ' · ' + (state.runtime.states.get(value)?.status ?? 'unbuilt')))));
     if (descriptor.parameters) {
       const parameters = group('Parameters');
@@ -280,15 +363,11 @@ function modelControls(panel, app) {
         };
         parameters.append(field((definition.label ?? definition.id) + (definition.units ? ' / ' + definition.units : ''), control));
       }
-      parameters.append(toolbar(button('Save parameters', () => run('model.parameters')), button('Reload parameters', () => run('model.reloadParameters'))));
       panel.append(parameters);
     }
     const quality = select([['1.5', 'Draft'], ['0.5', 'Medium'], ['0.15', 'Fine']], String(local.tolerance));
     quality.onchange = () => { local.tolerance = Number(quality.value); };
-    panel.append(group('Evaluation', field('Preview quality', quality),
-      toolbar(button('Rebuild', () => run('model.rebuild', id), 'primary'), button('With dependencies', () => run('model.dependencies', id)),
-        button('Cancel', () => run('model.cancel', id))),
-      toolbar(button('Export STEP', () => run('model.export', id, 'step')), button('Export 3DM', () => run('model.export', id, '3dm')))));
+    panel.append(group('Evaluation', field('Preview quality', quality)));
     if (descriptor.scopes?.length) {
       const scope = select([['', 'All objects'], ...descriptor.scopes.map(({ id, label }) => [id, label])], local.scope ?? '');
       scope.onchange = () => { local.scope = scope.value || null; };
@@ -302,9 +381,11 @@ function viewEditor(panel, app) {
   const local = app.viewEditor = { id: null, draft: null };
   return () => {
     const { state, run } = app;
-    const actions = toolbar(button('New view', () => run('view.new')), button('Duplicate', () => run('view.duplicate', local.id)),
-      button('Save', () => run('view.save', local.draft), 'primary'), button('Activate', () => run('viewer.view', local.id)),
-      button('Export PNG', () => run('view.export', local.id)));
+    const actions = toolbar(iconButton(Plus, 'New view', () => run('view.new')),
+      iconButton(Copy, 'Duplicate view', () => run('view.duplicate', local.id)),
+      iconButton(Save, 'Save view', () => run('view.save', local.draft), 'primary'),
+      iconButton(Eye, 'Activate view', () => run('viewer.view', local.id)),
+      iconButton(Download, 'Export PNG', () => run('view.export', local.id)));
     panel.replaceChildren(actions);
     if (!state.activeView || !state.project) { local.id = null; local.draft = null; panel.append(el('p', 'empty', 'Open or create a saved view.')); return; }
     if (local.id !== state.activeView) {
@@ -347,7 +428,7 @@ function viewEditor(panel, app) {
     const parts = group('Diagrams & analysis', toolbar(field('Element', types), field('Label text', annotationText), button('Add', () => {
       const type = types.value;
       const at = app.viewport?.snapshot().target ?? [0, 0, 0];
-      const selected = state.selection[0];
+      const selected = selectedObjects(state)[0];
       const annotation = type === 'label' && selected
         ? { type, object: selected, text: annotationText.value }
         : ['line', 'arrow'].includes(type) ? { type, from: at, to: [at[0] + 20, at[1], at[2]] }
@@ -360,22 +441,28 @@ function viewEditor(panel, app) {
       control.onchange = () => { try { view[key] = JSON.parse(control.value); control.setCustomValidity(''); } catch (error) { control.setCustomValidity(error.message); control.reportValidity(); } };
       parts.append(field(label, control));
     }
-    panel.append(group('Saved view', field('Name', name), field('Projection', projection), toolbar(
-      button('Capture camera', () => { if (app.viewport) view.camera = app.viewport.snapshot(); app.render(); }),
-      button('Capture visibility', () => { view.hidden = [...state.hidden].map((key) => { const [modelId, id] = JSON.parse(key); return { modelId, id }; }); }),
-      ...['Isometric', 'Top', 'Front'].map((name, index) => button(name, () => {
-        const target = view.camera.target;
-        const delta = [[260, -260, 230], [0, 0, 420], [0, -420, 0]][index];
-        view.camera = { ...view.camera, position: target.map((value, i) => value + delta[i]), up: index === 1 ? [0, 1, 0] : [0, 0, 1] };
-        app.viewport?.apply(view.camera);
-      })),
-    )), models, style, parts);
+    actions.append(
+      iconButton(Camera, 'Capture camera', () => { if (app.viewport) view.camera = app.viewport.snapshot(); app.render(); }),
+      iconButton(EyeOff, 'Capture visibility', () => {
+        view.hidden = [...state.hidden].map((key) => { const [modelId, id] = JSON.parse(key); return { modelId, id }; });
+      }),
+      iconButton(Box, 'Camera orientation', (event) => showMenu(event.currentTarget, ['Isometric', 'Top', 'Front'].map((label, index) => ({
+        label,
+        action() {
+          const target = view.camera.target;
+          const delta = [[260, -260, 230], [0, 0, 420], [0, -420, 0]][index];
+          view.camera = { ...view.camera, position: target.map((value, i) => value + delta[i]), up: index === 1 ? [0, 1, 0] : [0, 0, 1] };
+          app.viewport?.apply(view.camera);
+        },
+      })))),
+    );
+    panel.append(group('Saved view', field('Name', name), field('Projection', projection)), models, style, parts);
   };
 }
 
 function consolePanel(panel, app) {
   return () => {
-    panel.replaceChildren(toolbar(button('Clear', () => app.run('console.clear'))),
+    panel.replaceChildren(toolbar(iconButton(Trash2, 'Clear console', () => app.run('console.clear'))),
       ...app.state.messages.map(({ text, type }) => el('div', 'log ' + type, text)));
   };
 }

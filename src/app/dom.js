@@ -1,3 +1,5 @@
+import { createElement } from 'lucide';
+
 export function el(tag, className, content) {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -9,6 +11,18 @@ export function button(label, handler, className = '') {
   const node = el('button', className, label);
   node.type = 'button';
   node.addEventListener('click', handler);
+  return node;
+}
+
+export function icon(glyph) {
+  return createElement(glyph, { class: 'ui-icon', 'aria-hidden': 'true', focusable: 'false' });
+}
+
+export function iconButton(glyph, label, handler, className = '') {
+  const node = button(label, handler, 'icon-button ' + className);
+  node.replaceChildren(icon(glyph));
+  node.setAttribute('aria-label', label);
+  node.title = label;
   return node;
 }
 

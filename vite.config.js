@@ -46,7 +46,7 @@ function staticRelease() {
 self.addEventListener('activate', (event) => event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith('archbook-') && key !== cache).map(key => caches.delete(key)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET' || new URL(event.request.url).origin !== location.origin) return;
-  event.respondWith(caches.open(cache).then(store => store.match(event.request)).then(cached => cached || fetch(event.request)));
+  event.respondWith(caches.open(cache).then(store => store.match(event.request, { ignoreVary: true })).then(cached => cached || fetch(event.request)));
 });
 `;
       await writeFile(join(dir, 'sw.js'), script);

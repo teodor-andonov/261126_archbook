@@ -32,15 +32,15 @@ function recordColor(record, index, view) {
   if (style.mode === 'white') return '#f4f5f1';
   if (style.mode === 'clay') return '#d6baaa';
   if (style.mode === 'random') return colors[index % colors.length];
-  return record.attributes?.color ?? style.surface ?? '#aabbb0';
+  return record.attributes?.color ?? style.surface ?? '#b6b6b6';
 }
 
 export function createScene(upAxis = 'Z', canvas) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
   renderer.setPixelRatio(1);
   const scene = new THREE.Scene();
-  scene.add(new THREE.HemisphereLight('#ffffff', '#747b73', 2.2));
-  const sun = new THREE.DirectionalLight('#fff8ed', 2.0);
+  scene.add(new THREE.HemisphereLight('#ffffff', '#777777', 2.2));
+  const sun = new THREE.DirectionalLight('#ffffff', 2.0);
   sun.position.set(100, -160, 260);
   scene.add(sun);
   const objects = new THREE.Group();
@@ -125,7 +125,7 @@ export function createScene(upAxis = 'Z', canvas) {
       objects.add(mesh);
       if (!part.lines?.length && style.edges !== false) {
         const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geometry, 22),
-          new THREE.LineBasicMaterial({ color: style.edge ?? '#35473d', transparent: true, opacity: 0.72 }));
+          new THREE.LineBasicMaterial({ color: style.edge ?? '#444444', transparent: true, opacity: 0.72 }));
         objects.add(edges);
       }
     }
@@ -147,7 +147,7 @@ export function createScene(upAxis = 'Z', canvas) {
   function setRecords(records, view = {}, interactive = {}) {
     clear();
     data = view;
-    scene.background = new THREE.Color(view.style?.background ?? '#f2f4ef');
+    scene.background = new THREE.Color(view.style?.background ?? '#f2f2f2');
     const wanted = Array.isArray(view.models) ? new Set(view.models) : null;
     const hidden = new Set([...(view.hidden ?? []), ...(interactive.hidden ?? [])].map((ref) => typeof ref === 'string' ? ref : objectKey(ref)));
     const selected = new Set((interactive.selection ?? []).map(objectKey));
@@ -156,7 +156,7 @@ export function createScene(upAxis = 'Z', canvas) {
       if ((wanted && !wanted.has(record.modelId)) || hidden.has(key) ||
           (interactive.isolated && !selected.has(key)) || !(view.filters ?? []).every((rule) => filterRecord(record, rule))) return;
       const highlight = selected.has(key) || (view.highlights ?? []).some((item) => objectKey(item) === key);
-      const color = highlight ? '#e88039' : recordColor(record, index, view);
+      const color = highlight ? '#2563eb' : recordColor(record, index, view);
       for (const part of record.parts) addGeometry(part, color, view.style ?? {}, record);
     });
     draw();
@@ -231,7 +231,7 @@ export function createScene(upAxis = 'Z', canvas) {
           context.beginPath(); context.arc(x, y, 2.5, 0, Math.PI * 2); context.fill();
         }
         if (annotation.text) {
-          context.strokeStyle = data.style?.background ?? '#f2f4ef';
+          context.strokeStyle = data.style?.background ?? '#f2f2f2';
           context.lineWidth = 4;
           context.strokeText(annotation.text, x + 7, y - 4);
           context.fillText(annotation.text, x + 7, y - 4);

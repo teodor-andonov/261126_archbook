@@ -98,11 +98,11 @@ export function cycleTab(layout, stackId, direction = 1) {
   return activatePanel(layout, stack.tabs[(index + direction + stack.tabs.length) % stack.tabs.length]);
 }
 
-export function revealPanel(layout, panel, targetId) {
+export function revealPanel(layout, panel, targetId, zone = "center") {
   if (stackContaining(layout, panel)) return activatePanel(layout, panel);
   if (!layout) return stack("s1", panel);
   const target = findStack(layout, targetId) ?? allStacks(layout)[0];
-  return insertInto(layout, target.id, panel, "center", nextStackId(layout));
+  return insertInto(layout, target.id, panel, zone, nextStackId(layout));
 }
 
 export function closePanel(layout, panel) {

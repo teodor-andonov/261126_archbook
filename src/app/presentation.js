@@ -8,7 +8,7 @@ const dimensions = (page) => page.units === 'in' ? 25.4 : 1;
 export function newView(id, name, models) {
   return {
     schemaVersion: 1, type: 'view', id, name, models, camera: structuredClone(defaultCamera),
-    style: { background: '#f2f4ef', surface: '#aabbb0', edge: '#35473d', edges: true, opacity: 1 },
+    style: { background: '#f2f2f2', surface: '#b6b6b6', edge: '#444444', edges: true, opacity: 1 },
     filters: [], annotations: [],
   };
 }
@@ -71,7 +71,7 @@ export function drawPageElement(ctx, item, image) {
   ctx.beginPath();
   ctx.rect(x, y, width, height);
   ctx.clip();
-  ctx.fillStyle = item.color ?? '#263a31';
+  ctx.fillStyle = item.color ?? '#242424';
   if (item.type === 'text') {
     const size = item.size ?? 5;
     ctx.font = (item.bold ? 'bold ' : '') + size + 'px Arial';
@@ -83,9 +83,9 @@ export function drawPageElement(ctx, item, image) {
     const rectangle = fitRect(width, height, image.width, image.height, item.fit);
     ctx.drawImage(image, x + rectangle.x, y + rectangle.y, rectangle.width, rectangle.height);
   } else if (item.type === 'view' || item.type === 'image') {
-    ctx.fillStyle = '#e7ebe4';
+    ctx.fillStyle = '#e8e8e8';
     ctx.fillRect(x, y, width, height);
-    ctx.fillStyle = '#52655a'; ctx.font = '3px Arial'; ctx.textBaseline = 'top';
+    ctx.fillStyle = '#626262'; ctx.font = '3px Arial'; ctx.textBaseline = 'top';
     ctx.fillText(typeof image === 'string' ? image : 'Choose a ' + item.type, x + 2, y + 2, width - 4);
   } else {
     ctx.fillRect(x, y, width, height);
@@ -94,7 +94,7 @@ export function drawPageElement(ctx, item, image) {
 }
 
 function toRGB(value) {
-  const clean = /^#[0-9a-f]{6}$/i.test(value ?? '') ? value : '#263a31';
+  const clean = /^#[0-9a-f]{6}$/i.test(value ?? '') ? value : '#242424';
   return rgb(...[1, 3, 5].map((i) => Number.parseInt(clean.slice(i, i + 2), 16) / 255));
 }
 

@@ -38,7 +38,12 @@ try {
   await page.locator('#show-editor').click();
   const editor = page.locator('[data-panel=editor]');
   await editor.getByRole('button', { name: 'Open file', exact: true }).waitFor();
-  await page.locator('[data-panel=project] [title="models/canopy/main.js"]').dblclick();
+  const file = page.locator('[data-panel=project] [title="models/canopy/main.js"]');
+  await file.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Move or rename' }).waitFor();
+  assert.equal(await page.locator('[data-panel=project] .toolbar').count(), 1);
+  await page.keyboard.press('Escape');
+  await file.dblclick();
   await editor.locator('.cm-content').waitFor();
   assert.match(await editor.locator('.cm-content').textContent(), /export function build/);
   await command('Open Model Controls');
@@ -49,7 +54,8 @@ try {
     if (id === 'canopy') await page.getByRole('button', { name: 'Run trusted project code' }).click();
     await waitStatus(new RegExp(id + '.*' + count + ' objects'));
     for (const [label, extension] of [['STEP', 'step'], ['3DM', '3dm']]) {
-      await model.getByRole('button', { name: 'Export ' + label }).click();
+      await model.getByRole('button', { name: 'Export model' }).click();
+      await page.getByRole('menuitem', { name: 'Export ' + label }).click();
       await waitStatus(new RegExp('Wrote outputs/' + id + '\\.' + extension));
     }
   }
@@ -73,11 +79,39 @@ try {
   await page.locator('.form-dialog select').selectOption('study');
   await page.locator('.form-dialog').getByRole('button', { name: 'Open', exact: true }).click();
   const pagePanel = page.locator('[data-panel=page]');
+  const sheet = pagePanel.locator('canvas');
+  const pageInspector = page.locator('[data-panel=inspector]');
+  await pageInspector.getByRole('heading', { name: 'Page', exact: true }).waitFor();
+  assert.equal(await pageInspector.getByLabel('Name', { exact: true }).inputValue(), 'Canopy Study');
+  assert.equal(await pagePanel.getByLabel('Name', { exact: true }).count(), 0);
+  const bounds = await sheet.boundingBox();
+  const titlePoint = { x: bounds.width * 20 / 297, y: bounds.height * 16 / 210 };
+  await sheet.click({ position: titlePoint });
+  assert.equal(await pageInspector.getByLabel('Text', { exact: true }).inputValue(), 'Canopy study');
+  await sheet.click({ button: 'right', position: titlePoint });
+  await page.getByRole('menuitem', { name: 'Bring forward' }).waitFor();
+  await page.keyboard.press('Escape');
+  const title = pageInspector.getByLabel('Text', { exact: true });
+  await title.fill('Canopy study / review');
+  await title.press('Tab');
+  await pagePanel.getByRole('button', { name: 'Save page', exact: true }).click();
+  await waitStatus(/Saved Canopy Study/);
+  await page.locator('[data-panel=project] [title="media/pages/study.page.json"]').click();
+  await pageInspector.getByRole('heading', { name: 'Page', exact: true }).waitFor();
+  await page.getByRole('tab', { name: 'Object Explorer', exact: true }).click();
+  await page.locator('[data-panel=objects]').getByRole('button', { name: 'Support 2', exact: true }).click();
+  await pageInspector.getByRole('heading', { name: 'Support 2', exact: true }).waitFor();
+  await page.getByRole('tab', { name: 'Page Editor', exact: true }).click();
+  await pageInspector.getByRole('heading', { name: 'Page', exact: true }).waitFor();
   for (const format of ['png', 'pdf']) {
-    await pagePanel.getByRole('button', { name: format.toUpperCase(), exact: true }).click();
+    await pagePanel.getByRole('button', { name: 'Export page', exact: true }).click();
+    await page.getByRole('menuitem', { name: format.toUpperCase(), exact: true }).click();
     await waitStatus(new RegExp('Wrote outputs/study\\.' + format));
   }
   await page.screenshot({ path: artifact + '/page-editor.png' });
+  await page.getByRole('tab', { name: 'Object Explorer', exact: true }).hover();
+  await page.getByRole('button', { name: 'Close Object Explorer', exact: true }).click();
+  assert.equal(await page.getByRole('tab', { name: 'Object Explorer', exact: true }).count(), 0);
   for (const file of ['canopy.3dm', 'frame.3dm', 'canopy.objects.json', 'frame.objects.json', 'study.png', 'study.pdf']) {
     const bytes = new Uint8Array(await page.evaluate(async (name) => {
       const root = await navigator.storage.getDirectory();

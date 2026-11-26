@@ -1,3 +1,4 @@
+import { CodeXml, FolderOpen, FolderPlus, ListFilter, PanelRight, X } from 'lucide';
 import './style.css';
 import './docking/modular-studio-reference.css';
 import { createCommands, createContext } from '../core/commands.js';
@@ -6,18 +7,20 @@ import { parentPath, projectPath, readJSON, writeJSON } from '../tools/project/f
 import { browserProjectFiles } from './browser-files.js';
 import { browserRuntime } from './browser-runtime.js';
 import { createWorkspace } from './docking/layout.js';
-import { button, el, field, input, select } from './dom.js';
+import { button, el, field, iconButton, input, select } from './dom.js';
 import { panelDefinitions } from './panels.js';
 import { canvasBytes, currentView, newPage, newView, renderPage } from './presentation.js';
 import { skillFiles } from './project-skill.js';
 import { objectKey } from './scene.js';
+import { draftChanged, pageDraft, pageElement } from './page-drafts.js';
+import { selectedObjects, selectedPage } from './selection.js';
 
 const context = createContext();
 const { state } = context;
 const commands = createCommands();
 const outlet = document.querySelector('#workspace');
 const status = document.querySelector('#status');
-const projectName = document.querySelector('#project-name');
+const actionPanel = document.querySelector('#workspace-actions');
 const dialog = document.querySelector('#popup');
 const panelBody = dialog.querySelector('.popup-body');
 const panelTitle = dialog.querySelector('h2');
@@ -33,7 +36,6 @@ function render() {
   updateScheduled = true;
   queueMicrotask(() => {
     updateScheduled = false;
-    projectName.textContent = state.project?.project.name ?? 'No project open';
     for (const [id, update] of Object.entries(updates)) {
       if (panels[id].isConnected) Promise.resolve().then(update).catch((error) => {
         status.textContent = error.message;
@@ -74,7 +76,8 @@ const run = async (id, ...args) => {
   catch (error) { log(error?.message ?? error, 'error'); }
 };
 const app = {
-  state, commands, run, render, log,
+  state, commands, run, render, log, pageDrafts: new Map(),
+  panelVisible: (id) => panels[id]?.isConnected && !panels[id].closest('[inert]'),
   records: () => [...(state.runtime?.states.values() ?? [])].flatMap(({ records }) => records),
 };
 for (const [id, [name, setup]] of Object.entries(panelDefinitions)) {
@@ -99,11 +102,26 @@ for (const [id, [name, setup]] of Object.entries(panelDefinitions)) {
     panel.querySelector('input')?.focus();
   });
 }
-workspace = createWorkspace(outlet, panels);
-const openPanel = (id) => { closePopup(); workspace.activate(id); render(); };
+let focusedPanel;
+workspace = createWorkspace(outlet, panels, (stack) => {
+  const panel = stack?.active;
+  if (panel === focusedPanel) return;
+  focusedPanel = panel;
+  if (panel === 'page' && state.activePage &&
+      selectedPage(state) !== state.activePage) {
+    context.update({ selection: { type: 'page', pageId: state.activePage }, isolated: false });
+  }
+});
+const central = new Set(['editor', 'model', 'view', 'page', 'objects', 'console']);
+const openPanel = (id) => {
+  closePopup();
+  const edge = id === 'project' ? 'left' : id === 'inspector' ? 'right' : undefined;
+  workspace.activate(id, edge || central.has(id) ? 'viewer' : undefined, edge);
+  render();
+};
 context.subscribe(render);
 document.addEventListener('workspace:presentation', render);
-dialog.querySelector('button').onclick = closePopup;
+dialog.querySelector('.popup-header').append(iconButton(X, 'Close popup', closePopup));
 dialog.addEventListener('cancel', (event) => { event.preventDefault(); closePopup(); });
 dialog.addEventListener('click', (event) => { if (event.target === dialog) closePopup(); });
 document.addEventListener('keydown', (event) => {
@@ -115,9 +133,18 @@ document.addEventListener('keydown', (event) => {
     event.preventDefault(); run('editor.save');
   }
 });
-document.querySelector('#show-commands').onclick = () => run('panel.commands.popup');
-document.querySelector('#open-project').onclick = () => run('project.open');
-document.querySelector('#show-editor').onclick = () => run('panel.editor.open');
+for (const [id, glyph, label, command, hint] of [
+  ['open-project', FolderOpen, 'Open project', 'project.open'],
+  ['new-project', FolderPlus, 'New project', 'project.create'],
+  ['show-editor', CodeXml, 'Editor', 'panel.editor.open'],
+  ['show-inspector', PanelRight, 'Inspector', 'panel.inspector.open'],
+  ['show-commands', ListFilter, 'Commands', 'panel.commands.popup', 'Ctrl+Shift+P'],
+]) {
+  const action = iconButton(glyph, label, () => run(command));
+  action.id = id;
+  if (hint) action.title += ' (' + hint + ')';
+  actionPanel.append(action);
+}
 
 function ask(title, fields, action = 'Continue') {
   closePopup();
@@ -155,13 +182,14 @@ function chooseFolder() {
 function hasDirtyFiles() {
   return [...app.editor.tabs.values()].some(({ draft, original }) => draft !== original)
     || Boolean(app.modelEditor.dirty)
-    || [app.viewEditor, app.pageEditor].some((editor) => editor.draft && JSON.stringify(editor.draft) !== JSON.stringify(editor.original));
+    || draftChanged(app.viewEditor) || [...app.pageDrafts.values()].some(draftChanged);
 }
 
 function attach(project) {
   state.runtime?.close();
   app.editor.tabs.clear(); app.editor.active = null;
-  app.modelEditor.id = null; app.viewEditor.id = null; app.pageEditor.id = null;
+  app.modelEditor.id = null; app.viewEditor.id = null; app.viewEditor.draft = null;
+  app.pageDrafts.clear();
   const runtime = browserRuntime(project, (id, values) => {
     if (values.status === 'ready') {
       const timings = [values.computeMs && ('compute ' + Math.round(values.computeMs) + ' ms'), 'preview ' + Math.round(values.tessellationMs) + ' ms'].filter(Boolean);
@@ -172,7 +200,7 @@ function attach(project) {
     render();
   });
   context.update({
-    project, runtime, activeModel: project.models[0]?.descriptor.id, selection: [], hidden: new Set(),
+    project, runtime, activeModel: project.models[0]?.descriptor.id, selection: null, hidden: new Set(),
     isolated: false, activeView: null, activePage: null, viewerView: null, trusted: false,
   });
   for (const diagnostic of project.diagnostics) log(JSON.stringify(diagnostic), 'warning');
@@ -184,6 +212,20 @@ async function refresh() {
   const valid = (type, id) => ids(type).has(id) ? id : null;
   const models = ids('model');
   const movedTabs = new Set(project.tree.map(({ path }) => path));
+  let selection = state.selection;
+  if (selection?.type === 'objects') {
+    const refs = selection.refs.filter(({ modelId }) => models.has(modelId));
+    selection = refs.length ? { type: 'objects', refs } : null;
+  } else if (selection?.type === 'resource' && !movedTabs.has(selection.path)) {
+    selection = null;
+  } else if ((selection?.type === 'page' || selection?.type === 'page-element') && !valid('page', selection.pageId)) {
+    selection = null;
+  }
+  for (const [id, entry] of app.pageDrafts) {
+    if (draftChanged(entry)) continue;
+    const saved = project.resources.page.find(({ descriptor }) => descriptor.id === id);
+    if (!saved || JSON.stringify(saved.descriptor) !== JSON.stringify(entry.original)) app.pageDrafts.delete(id);
+  }
   for (const item of app.editor.tabs.values()) {
     if (!movedTabs.has(item.path)) log('Open file moved or deleted: ' + item.path, 'warning');
   }
@@ -192,7 +234,7 @@ async function refresh() {
     activeModel: valid('model', state.activeModel) ?? project.models[0]?.descriptor.id,
     activeView: valid('view', state.activeView), activePage: valid('page', state.activePage),
     viewerView: valid('view', state.viewerView),
-    selection: state.selection.filter(({ modelId }) => models.has(modelId)),
+    selection,
   });
   await state.runtime.refresh(project);
   for (const diagnostic of project.diagnostics) log(JSON.stringify(diagnostic), 'warning');
@@ -239,7 +281,8 @@ add('project.refresh', 'Refresh project from disk', refresh, ready);
 add('project.close', 'Close project', () => {
   if (hasDirtyFiles()) throw new Error('Save or close your source drafts before closing the project.');
   state.runtime.close(); app.editor.tabs.clear(); app.editor.active = null;
-  context.update({ project: null, runtime: null, selection: [], activeView: null, activePage: null, activeModel: null });
+  app.pageDrafts.clear();
+  context.update({ project: null, runtime: null, selection: null, activeView: null, activePage: null, activeModel: null });
 }, ready);
 add('project.folder', 'Create a project folder', async () => {
   const result = await ask('Create folder', [['Project-relative path', input('documents/')]], 'Create');
@@ -261,10 +304,16 @@ add('project.delete', 'Delete project entry', async (path) => {
   if (!path) path = (await ask('Select an entry to delete', [['Source', select(state.project.tree.map(({ path }) => path))]], 'Select'))?.[0];
   if (!path || path === 'project.json') return;
   if ([...app.editor.tabs.keys()].some((file) => file === path || file.startsWith(path + '/'))) throw new Error('Close source tabs in this entry before deleting it.');
-  const confirmed = await ask('Delete ' + path + '?', [], 'Delete');
-  if (confirmed) { await state.project.files.remove(path); await refresh(); }
+  const pages = state.project.resources.page.filter((item) => item.path === path || item.path.startsWith(path + '/'));
+  const unsaved = pages.some(({ descriptor }) => draftChanged(app.pageDrafts.get(descriptor.id)));
+  const confirmed = await ask('Delete ' + path + '?' + (unsaved ? ' Unsaved page edits will be discarded.' : ''), [], 'Delete');
+  if (!confirmed) return;
+  await state.project.files.remove(path);
+  for (const { descriptor } of pages) app.pageDrafts.delete(descriptor.id);
+  await refresh();
 }, ready);
 add('workspace.reset', 'Reset panel layout', () => workspace.reset());
+add('workspace.maximize', 'Maximise or restore panel group', () => workspace.toggleMaximize(), () => Boolean(workspace.focusedPanel));
 add('model.new', 'Create model package', async () => {
   const result = await ask('Create model', [['Folder inside models/', input('new-model')], ['Model name', input('New model')],
     ['Engine', select(['smlib', 'replicad'])]], 'Create');
@@ -312,25 +361,44 @@ add('model.parameters', 'Save model parameters', async () => {
 add('model.reloadParameters', 'Reload model parameters', async () => {
   app.modelEditor.id = null; app.modelEditor.dirty = false; render();
 }, modelActive);
-add('selection.set', 'Select object', async (record, append = false) => {
+add('selection.set', 'Select object', (record, append = false) => {
   const reference = record && { modelId: record.modelId, id: record.id };
-  let selection = append ? [...state.selection] : [];
+  const refs = append ? [...selectedObjects(state)] : [];
   if (reference) {
-    const existing = selection.findIndex((candidate) => objectKey(candidate) === objectKey(reference));
-    if (existing === -1) selection.push(reference);
-    else selection.splice(existing, 1);
+    const existing = refs.findIndex((candidate) => objectKey(candidate) === objectKey(reference));
+    if (existing === -1) refs.push(reference);
+    else refs.splice(existing, 1);
   }
-  context.update({ selection });
+  context.update({ selection: refs.length ? { type: 'objects', refs } : null, isolated: refs.length > 0 && state.isolated });
 }, ready);
-add('selection.clear', 'Clear object selection', () => context.update({ selection: [] }), ready);
-add('selection.isolate', 'Isolate selected objects', () => context.update({ isolated: state.selection.length > 0 }), ready);
-add('selection.hide', 'Hide selected objects', () => context.update({ hidden: new Set([...state.hidden, ...state.selection.map(objectKey)]), selection: [] }), ready);
+add('selection.page', 'Select page or element', (pageId, elementId) => {
+  if (!pageId) return;
+  context.update({
+    selection: elementId ? { type: 'page-element', pageId, elementId } : { type: 'page', pageId },
+    isolated: false,
+  });
+}, ready);
+add('selection.resource', 'Select project entry', (path) => {
+  if (!path) return;
+  const page = state.project.resources.page.find((resource) => resource.path === path);
+  if (page) return commands.run('selection.page', page.descriptor.id);
+  context.update({ selection: { type: 'resource', path }, isolated: false });
+}, ready);
+add('selection.clear', 'Clear selection', () => {
+  const pageId = focusedPanel === 'page' ? state.activePage : null;
+  context.update({ selection: pageId ? { type: 'page', pageId } : null, isolated: false });
+}, ready);
+add('selection.isolate', 'Isolate selected objects', () => context.update({ isolated: selectedObjects(state).length > 0 }), ready);
+add('selection.hide', 'Hide selected objects', () => {
+  const hidden = new Set([...state.hidden, ...selectedObjects(state).map(objectKey)]);
+  if (state.selection?.type === 'objects') context.update({ hidden, selection: null, isolated: false });
+}, ready);
 add('selection.showAll', 'Show all working-view objects', () => context.update({ hidden: new Set(), isolated: false }), ready);
 add('viewer.frame', 'Frame selection or model', () => app.viewport?.frame(), ready);
 add('viewer.view', 'Activate a saved view', async (id) => {
   if (id === undefined) id = (await ask('Activate view', [['View', select(state.project.resources.view.map(({ descriptor }) => [descriptor.id, descriptor.name]))]], 'Activate'))?.[0];
   if (id === undefined) return;
-  context.update({ viewerView: id, selection: [], hidden: new Set(), isolated: false }); openPanel('viewer');
+  context.update({ viewerView: id, selection: null, hidden: new Set(), isolated: false }); openPanel('viewer');
 }, ready);
 add('object.assign', 'Save object assignments', async (modelId, ids, field, value) => {
   if (!modelId || !ids?.length) return;
@@ -382,7 +450,7 @@ add('editor.close', 'Close active source file', async () => {
 add('console.clear', 'Clear diagnostic console', () => context.update({ messages: [] }));
 
 for (const [type, factory, active, available] of [['view', newView, 'activeView', viewActive], ['page', newPage, 'activePage', pageActive]]) {
-  const editor = type === 'view' ? app.viewEditor : app.pageEditor;
+  const editor = type === 'view' ? app.viewEditor : undefined;
   const folder = type === 'view' ? 'media/views/' : 'media/pages/';
   const text = type === 'view' ? 'View' : 'Page';
   add(type + '.new', 'Create saved ' + type, async () => {
@@ -397,26 +465,30 @@ for (const [type, factory, active, available] of [['view', newView, 'activeView'
     if (!id) id = (await ask('Open ' + type, [[text, select(state.project.resources[type].map(({ descriptor }) => [descriptor.id, descriptor.name]))]], 'Open'))?.[0];
     if (!id) return;
     byId(state.project, type, id);
-    if (editor.id && editor.id !== id && JSON.stringify(editor.draft) !== JSON.stringify(editor.original)) {
+    if (editor?.id && editor.id !== id && draftChanged(editor)) {
       if (!await ask('Discard the unsaved ' + type + ' draft?', [], 'Discard and open')) return;
     }
-    context.update({ [active]: id }); openPanel(type);
+    context.update(type === 'page' ? { [active]: id, selection: { type: 'page', pageId: id }, isolated: false } : { [active]: id });
+    openPanel(type);
   }, ready);
-  add(type + '.save', 'Save current ' + type, async (draft = editor.draft) => {
+  add(type + '.save', 'Save current ' + type, async (draft) => {
+    const entry = type === 'page' ? pageDraft(app, draft?.id ?? state.activePage) : editor;
+    draft ??= entry?.draft;
     if (!draft) return;
     const { path, descriptor } = byId(state.project, type, draft.id);
     const disk = await readJSON(state.project.files, path);
-    if (JSON.stringify(disk) !== JSON.stringify(editor.original ?? descriptor)) throw new Error('The ' + type + ' changed on disk. Use the Editor to resolve the conflict.');
+    if (JSON.stringify(disk) !== JSON.stringify(entry.original ?? descriptor)) throw new Error('The ' + type + ' changed on disk. Use the Editor to resolve the conflict.');
     await writeJSON(state.project.files, path, draft);
-    editor.original = structuredClone(draft);
+    entry.original = structuredClone(draft);
     await refresh(); log('Saved ' + draft.name);
-  }, available);
+  }, type === 'page' ? ready : available);
   add(type + '.reload', 'Reload current ' + type + ' from disk', async () => {
-    if (editor.draft && JSON.stringify(editor.draft) !== JSON.stringify(editor.original)) {
+    const entry = type === 'page' ? pageDraft(app, state.activePage) : editor;
+    if (draftChanged(entry)) {
       if (!await ask('Discard the unsaved ' + type + ' draft?', [], 'Reload')) return;
     }
-    editor.id = null;
-    editor.draft = null;
+    if (type === 'page') app.pageDrafts.delete(state.activePage);
+    else { editor.id = null; editor.draft = null; }
     await refresh();
     render();
   }, available);
@@ -428,6 +500,54 @@ for (const [type, factory, active, available] of [['view', newView, 'activeView'
     await refresh(); await commands.run(type + '.open', copy.id);
   }, available);
 }
+add('page.properties.edit', 'Edit page properties', (id, patch) => {
+  if (!id || !patch) return;
+  const page = pageDraft(app, id).draft;
+  if (patch.units && patch.units !== page.units) {
+    const multiplier = patch.units === 'mm' ? 25.4 : 1 / 25.4;
+    page.width *= multiplier;
+    page.height *= multiplier;
+    for (const item of page.elements) {
+      for (const key of ['x', 'y', 'width', 'height', 'size']) {
+        if (Number.isFinite(item[key])) item[key] *= multiplier;
+      }
+    }
+  }
+  Object.assign(page, patch);
+  render();
+}, ready);
+add('page.element.add', 'Add page element', async (id = state.activePage, type) => {
+  if (!type) type = (await ask('Add page element', [['Type', select(['text', 'view', 'image', 'shape', 'line'])]], 'Add'))?.[0];
+  if (!id || !type) return;
+  const element = { id: crypto.randomUUID(), type, x: 12, y: 12, width: 80, height: type === 'line' ? 1 : 32 };
+  if (type === 'text') Object.assign(element, { text: 'Text', size: 5 });
+  if (type === 'view') element.viewId = state.project.resources.view[0]?.descriptor.id ?? '';
+  if (type === 'image') element.path = state.project.tree.find(({ path }) => /\.(png|jpe?g)$/i.test(path))?.path ?? '';
+  pageDraft(app, id).draft.elements.push(element);
+  await commands.run('selection.page', id, element.id);
+}, pageActive);
+add('page.element.edit', 'Edit page element', (pageId, elementId, patch) => {
+  if (!pageId || !elementId || !patch) return;
+  const element = pageElement(app, pageId, elementId);
+  if (!element) return;
+  Object.assign(element, patch);
+  render();
+}, ready);
+add('page.element.order', 'Reorder page element', (pageId, elementId, direction) => {
+  if (!pageId || !elementId || ![-1, 1].includes(direction)) return;
+  const items = pageDraft(app, pageId).draft.elements;
+  const index = items.findIndex(({ id }) => id === elementId);
+  const target = index + direction;
+  if (index < 0 || target < 0 || target >= items.length) return;
+  [items[index], items[target]] = [items[target], items[index]];
+  render();
+}, ready);
+add('page.element.remove', 'Remove page element', (pageId, elementId) => {
+  if (!pageId || !elementId) return;
+  const page = pageDraft(app, pageId).draft;
+  page.elements = page.elements.filter(({ id }) => id !== elementId);
+  return commands.run('selection.page', pageId);
+}, ready);
 add('view.export', 'Export saved view image', async (id = state.activeView) => {
   const values = await ask('Export view PNG', [['Width in pixels', input('1400', 'number')], ['Height in pixels', input('1000', 'number')]], 'Export');
   if (!values) return;

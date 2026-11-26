@@ -6,8 +6,8 @@
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#e2e9e1",
-  "theme_color": "#20342d",
+  "background_color": "#ebebeb",
+  "theme_color": "#f2f2f2",
   "icons": [
     { "src": "./archbook.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
     { "src": "./icon-192.png", "sizes": "192x192", "type": "image/png" },
