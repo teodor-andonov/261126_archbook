@@ -47,7 +47,7 @@ Archbook is a file-first, local-first architectural project environment. Modular
 ### Design information
 
 - A Model is an independently identifiable package of related design information. A static CAD input and a computational definition have the same conceptual object contract but different capabilities.
-- Models may contain multiple source modules, parameters, assignments and references to other models. They can publish intermediate and final Objects for inspection, computation and presentation.
+- A computational Model consists of one or more Modules. Computational modules own distinct design operations. Helper modules supply supporting functions. Modules share the Model's identity and can publish intermediate and final Objects through it.
 - Objects have stable identities within their model. They may represent input geometry, construction information, analysis, results or other domain entities; geometry is optional. Names and array positions are not identities.
 - Typed attributes, named Relationships, Provenance and optional geometry describe meaningful entities. Models establish their own semantics; do not impose a hardcoded BIM catalogue.
 - Explicit references connect objects within and across models and eventually other project resources. Preserve and expose unresolved references rather than silently resolving them.
@@ -57,6 +57,8 @@ Archbook is a file-first, local-first architectural project environment. Modular
 
 ### Computational design
 
+- Express dependencies between Modules with ordinary JavaScript imports and exports. Declare dependencies between Models as named inputs so Archbook can resolve their build order.
+- Expose authored Parameters at Model level. Parametric Models can present controls in sections that reflect the contributing Modules. Parameter values remain part of the Model's authored source.
 - Develop and evaluate many independent but interconnected model packages. Models can query upstream records and consume precise geometry through supported contracts.
 - A model can combine algorithmic rules and manual choices at any point. Meaningful intermediate results remain inspectable; only split into new model packages when an independent lifecycle is useful.
 - Load, inspect, select, filter, isolate, classify, assign and evaluate design information; navigate relationships and provenance to understand why a result exists.
@@ -77,6 +79,8 @@ Archbook is a file-first, local-first architectural project environment. Modular
 
 ### Human and agent workflows
 
+- In PWA mode, designers and agents work through the running application, authorised project files and file requests.
+- In Developer mode, designers and agents can also change application source in a local checkout. Run Archbook locally, open the project as an authorised folder, and iterate on both sources without publishing the application. The browser executes the same model and command contracts in both modes.
 - A designer opens a project, loads references, evaluates models, inspects and assigns objects, creates views and composes pages. External agents edit the same sources, request computational operations, inspect structured results and visually validate outputs.
 - Agents primarily operate through project files rather than a dedicated chat panel, GUI automation or agent-specific modelling API. Project operations and computational commands should be shared across invocation surfaces.
 - Authors can collaborate with agents without copying authoritative project data into a separate system. Access and execution trust remain explicit.
@@ -155,6 +159,7 @@ project/
 
 ### Geometry and interoperability
 
+- Use the simplest precise geometry that represents the operation. Defer B-rep construction where curves, planes, points and derived topology suffice. See [CAD modelling notes](261130_cad-modelling.md).
 - Current engines: SMLib WASM (primary initial Arena route) and Replicad/OpenCascade WASM. Rhino .3dm is an external authored reference; rhino3dm reads supported metadata, points, sampled curves and saved display meshes.
 - Project conventions are explicit; initial computational runtime uses millimetres; fixture is Z-up. Rhino imports handle supported units and up-axis transformations. STEP companions must already use compatible project coordinates.
 - Native shapes remain in their workers. Transfer common records and tessellation for display; do not serialise a complete CAD file simply to pass preview geometry.

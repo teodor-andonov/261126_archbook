@@ -12,6 +12,8 @@ Canonical project vocabulary. Definitions are concise and independent of impleme
 
 **Model**: Independently identifiable package of related design information, static or computational, which can publish Objects.
 
+**Module**: JavaScript source file within a computational **Model**, connected to other files through ordinary imports and exports. A computational module owns a distinct design operation. A helper module provides supporting functions.
+
 **Object**: A meaningful entity published by a Model, with stable model-local identity and optional geometry.
 
 **Object reference**: Identity of an Object within a Project, combining its Model identity and its own identity.
@@ -22,7 +24,7 @@ Canonical project vocabulary. Definitions are concise and independent of impleme
 
 **Provenance**: Information identifying the source or origin of a result.
 
-**Parameter**: Authored input controlling a computational Model.
+**Parameter**: Authored input exposed by a computational **Model**. Controls can be grouped by the **Module** responsible for their behaviour.
 
 **Assignment**: Authored design decision associated with an Object and interpreted by its Model during evaluation.
 
@@ -41,6 +43,10 @@ Canonical project vocabulary. Definitions are concise and independent of impleme
 **Study**: Independent design investigation or variation, potentially represented by a separately identified Model.
 
 ## Application concepts
+
+**PWA mode**: Work through the running Archbook application, authorised project files and file requests.
+
+**Developer mode**: Work with application source in a local checkout alongside project source, using the locally running Archbook browser application.
 
 **Core**: General infrastructure enabling the Application and its Tools to operate together.
 
