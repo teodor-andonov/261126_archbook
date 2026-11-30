@@ -13,3 +13,5 @@
 - Commit all existing project changes, if any, before starting an update. Commit all changes when the update is complete, and use focused intermediate commits for large updates to keep the history clean.
 - Run `npm test` before handover. For meaningful UI changes inspect actual browser captures. Record verified versions, timings and limitations when they affect the result.
 - After completing and verifying an update, push the committed changes to `origin/main` by default unless the user asks otherwise. A push to `main` triggers the GitHub Pages deployment workflow.
+
+- Keep the deployed PWA manifest ID stable and unique to this app's Pages path; scope the worker and namespace caches/storage. Never use an origin-root ID for a subdirectory app.
