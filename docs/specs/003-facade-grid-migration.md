@@ -49,7 +49,7 @@ Migrate the first operation of an existing Grasshopper facade workflow into Arch
 
 ## Stage 01 — Verify the exact input and cut route
 
-Status: Blocked
+Status: Complete
 
 Depends on: None
 
@@ -66,7 +66,7 @@ Depends on: None
 ### Acceptance
 
 - [x] A representative base and guides retain their precise geometry and source IDs through import, or a reproducible compatibility blocker is captured for a spec decision before implementation continues.
-- [ ] For each guide family, the chosen cutter reach agrees with the legacy long-reach result on cut locations and subdivision within the agreed tolerance. Record the lengths and comparison evidence.
+- [x] For each guide family, the chosen cutter reach agrees with the approved 500,000 mm-per-direction control on cut locations and representative subdivision within the agreed tolerance. Record the lengths and comparison evidence.
 - [x] A curved trimmed fixture cut across an opening preserves coverage, trims and orientation within agreed tolerances. The check compares area and boundaries, and exercises more than one intersection segment.
 - [x] A representative standalone edge produces a visible line preview and retains precise curve geometry when consumed by a dependent Model, or the required adapter work is identified with a failing reproduction.
 
@@ -80,11 +80,11 @@ The bounds-derived reaches were 37,313 mm in each Z direction for the sampled ra
 
 The public canopy regression checks two cut segments across an opening, both original trim boundaries, coverage area and face orientation. Chromium 158 rebuilt a private face and standalone edge through Parametric Models. The isolated edge was visible in Model Editor, and a file request rebuilt and inspected a dependent Model that checked the received curve type, length and midpoint, and the received face area. The browser used an origin-private folder handle in place of the OS folder chooser. All 19 Node tests, the production build and the existing browser verification passed.
 
-The legacy cutter extents remain the blocker. The supplied Python receives pre-extruded cutters, and the available Rhino files contain source guides and saved output rather than the extrusion settings. Recover the Grasshopper reaches for both families, or agree to use the documented long-control comparison, then resolve the remaining acceptance item before Stage 02.
+On 2026-11-30 the project owner approved the 500,000 mm-per-direction control. The repeat run found a maximum sampled cut gap of 0.000000000077 mm and a maximum sampled subdivision boundary gap of 0.000000000124 mm for the two guide families. The polyline again gave matching cut segments at both reaches. Its isolated split was rejected at both reaches, so connected polyline cuts remain a Stage 02 subdivision case. The original Grasshopper extrusion settings remain unknown. The repeat run passed all 19 Node tests and the production build. In Chromium, the probe rebuilt in 712 ms plus 168 ms for preview, and the dependent Model rebuilt and inspected successfully through a file request.
 
 ## Stage 02 — Rebuild and validate the facade grid
 
-Status: Pending
+Status: In progress
 
 Depends on: Stage 01
 
