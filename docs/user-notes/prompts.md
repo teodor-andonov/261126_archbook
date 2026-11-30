@@ -1,5 +1,8 @@
 
 
+
+## 02
+
 - remove hte two commands for opening panels. lets keep only open which ones it in popup. you can then drag the popup topbar to dock it as panel. if clicked away it dissapears.
 - lets add three dots menu on the top right of panel groups that gives options - such as maximise, close, open panel, etc
 - lets remove the changing background of the panels when active. in general something being active/inactive can be indicated by the outline. so we use this as a consistent approach.
@@ -14,4 +17,6 @@
 -  les also add a command build all or something like that
 -  lets add icons infront of the commands - they should be consistent and match the button icons
 -  remove the editor and inspector buttons from the top bar
--  
+-  lets change the custom icon for a lucide icon (maybe the pencil-ruler?) in a rounded box - similar style to this one: https://github.com/teodor-andonov/261116-2133_sourcebook-7-pwa/edit/main/src/web/public/sourcebook.svg
+
+
