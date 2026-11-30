@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { cp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { defineConfig } from 'vite';
-import { writeNotices, writeRuntimeArchive } from './scripts/build-runtime.js';
+import { writeNotices } from './scripts/write-notices.js';
 
 const { version } = JSON.parse(await readFile(new URL('./package.json', import.meta.url), 'utf8'));
 const lock = JSON.parse(await readFile(new URL('./package-lock.json', import.meta.url), 'utf8')).packages;
@@ -48,7 +48,6 @@ function staticRelease() {
       }
       await writeFile(join(destination, demoManifest), JSON.stringify(files));
       await writeNotices(dir, lock);
-      // Runtime downloads are created after the offline inventory.
       const assets = await inventory(dir);
       const script =
         'const cachePrefix = "archbook-" + self.registration.scope + "-";\n' +
@@ -62,7 +61,6 @@ self.addEventListener('fetch', (event) => {
 });
 `;
       await writeFile(join(dir, 'sw.js'), script);
-      await writeRuntimeArchive(dir, { version, commit, lock });
     },
   };
 }
@@ -72,10 +70,7 @@ try { commit = execFileSync('git', ['describe', '--always', '--dirty'], { encodi
 export default defineConfig({
   base: './',
   define: { __ARCHBOOK_VERSION__: JSON.stringify(version), __ARCHBOOK_COMMIT__: JSON.stringify(commit) },
-  build: {
-    target: 'esnext',
-    rollupOptions: { input: { index: resolve('index.html'), renderer: resolve('renderer.html') } },
-  },
+  build: { target: 'esnext' },
   worker: { format: 'es' },
   optimizeDeps: { exclude: ['@classcad/smlibwasm', 'replicad-opencascadejs', 'rhino3dm'] },
   plugins: [staticRelease()],

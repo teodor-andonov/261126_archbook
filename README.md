@@ -16,7 +16,7 @@ npm run dev
 | Command | Purpose |
 | --- | --- |
 | `npm run dev` | Serve the app locally with live updates. |
-| `npm run build` | Build the static app, demos and agent runtime download into `dist/`. |
+| `npm run build` | Build the static app, demos and dependency notices into `dist/`. |
 | `npm run preview` | Serve the production build at `http://127.0.0.1:4387/`. |
 | `npm test` | Run automated project and geometry tests. |
 | `npm run verify:browser` | Exercise the production app in Chromium while preview is running. Captures and exports go to `output/playwright/`. |
@@ -25,9 +25,12 @@ Pushes to `main` run the tests and build in GitHub Actions, which publishes `dis
 
 ## Running Archbook with an agent
 
-New projects and copies of the demo contain an `AGENTS.md` that points to the Archbook skill. The skill links to the compatible runtime ZIP and gives setup and execution instructions. Extract the ZIP into the project's `.archbook/runtime/` and run the skill's setup script. The independent runner uses Node.js, with Chromium required for view and page exports.
+Open a trusted project in Archbook and give the agent access to that folder. The agent edits the project's files directly. For computation, it publishes JSON in `.archbook/requests/` and reads the response in `.archbook/results/`. Archbook writes exports to `outputs/`, whether they come from the UI or a file request. The agent uses ordinary file operations and needs no Archbook installation or browser control.
 
-- [Review and agent setup guide](docs/review-guide.md)
+New projects and demo copies include the Archbook skill. In an existing project, run **Update Archbook agent skill** from Commands.
+
+- [Review and file request guide](docs/review-guide.md)
+- [File request architecture and verification](docs/file-agent-workflow.md)
 - [Application definition](docs/archbook-application-definition.md)
 - [Original prototype brief](docs/archbook-01-prototype-brief.md)
 - [Prototype 01 implementation and verification](docs/implementation-plan.md)

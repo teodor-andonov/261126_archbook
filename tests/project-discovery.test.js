@@ -3,7 +3,7 @@ import { cp, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { nodeProjectFiles } from '../src/cli/node-project-files.js';
+import { nodeProjectFiles } from '../scripts/support/node-project-files.js';
 import { discoverProject } from '../src/tools/project/discover.js';
 
 async function openFixture(t) {

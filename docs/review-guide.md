@@ -19,19 +19,28 @@ Hover over icon buttons for their names. Open **Text Editor** and choose **Open 
 
 The review fixture uses millimetres and Z-up. Project-specific Arena algorithms and USD exports are deferred. The 3DM converter currently covers the fixture's planar and nonperiodic NURBS BReps. Unsupported analytic surfaces, degenerate edges or topology failures produce a diagnostic. A reference lacking a saved mesh can be previewed using its declared STEP companion.
 
-## Independent execution
+## Work with an agent through the project folder
 
-Open the runtime download link in your project's `.agents/skills/archbook/SKILL.md`. Extract the versioned ZIP directly into the project's `.archbook/runtime/` so that `.archbook/runtime/runtime.json` exists. For projects created in local preview, keep the preview server running while downloading or use the ZIP from `dist/downloads/`.
+Keep a trusted project open in Archbook. Give the agent write access to the same folder and point it to `.agents/skills/archbook/SKILL.md`. Existing projects can use **Update Archbook agent skill** to install the new guidance. The command preserves custom project instructions and reports skill files that need manual reconciliation.
 
-Use Node 22.18 or newer. Visual exports require Chromium. On Windows the runner checks common Chrome and Edge install locations. Set `ARCHBOOK_CHROMIUM` to a browser executable or run `node .archbook/runtime/node_modules/playwright/cli.js install chromium`.
+Archbook picks up edits made from outside the browser and retains conflicting workspace drafts. A request can execute project model code automatically. Share project write access with trusted people and agents.
 
-From the project folder in PowerShell:
+To try an agent request yourself, run this from the Canopy Study folder in PowerShell while the project is open.
 
 ```powershell
-node .agents/skills/archbook/scripts/setup.mjs
-node .agents/skills/archbook/scripts/run.mjs project.inspect
-$batch = '[["model.buildAll"],["model.inspect","canopy"],["view.export","overview",1400,1000],["page.export","study","pdf",150]]'
-$batch | node .agents/skills/archbook/scripts/run.mjs batch --stdin
+$requestId = [guid]::NewGuid().ToString()
+$queuePath = '.archbook/requests'
+New-Item -ItemType Directory -Force -Path $queuePath | Out-Null
+@{
+    schemaVersion = 1
+    operations = @(
+        @{ command = 'model.buildAll' }
+        @{ command = 'model.inspect'; modelId = 'canopy' }
+        @{ command = 'view.export'; viewId = 'overview' }
+        @{ command = 'page.export'; pageId = 'study'; format = 'pdf' }
+    )
+} | ConvertTo-Json -Depth 5 | Set-Content -Encoding UTF8 -LiteralPath "$queuePath/$requestId.tmp"
+Rename-Item -LiteralPath "$queuePath/$requestId.tmp" -NewName "$requestId.json"
 ```
 
-The agent runtime reads the same model sources and uses the same presentation renderer through its own Chromium process. A build is retained only within its process, so include any build required for a later inspection or export in the batch.
+Read `.archbook/results/<requestId>.json` for the outcome and exported paths. Exports use the same `outputs/` files as the workspace and can replace earlier files. Keep dependent steps in a single batch. If processing is delayed, confirm the project is open and bring its tab to the foreground. The project skill includes the full request contract.

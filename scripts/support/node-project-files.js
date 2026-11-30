@@ -1,6 +1,6 @@
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { projectPath } from '../tools/project/files.js';
+import { projectPath } from '../../src/tools/project/files.js';
 
 export function nodeProjectFiles(root) {
   const resolve = (relative) => join(root, ...projectPath(relative));

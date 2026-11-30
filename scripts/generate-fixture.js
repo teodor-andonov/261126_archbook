@@ -1,7 +1,7 @@
 import * as cad from '@classcad/smlibwasm';
 import { exportRhino } from '../src/tools/model/rhino-export.js';
 import { rhinoModule } from '../src/tools/model/engines.js';
-import { nodeProjectFiles } from '../src/cli/node-project-files.js';
+import { nodeProjectFiles } from './support/node-project-files.js';
 import { writeJSON } from '../src/tools/project/files.js';
 
 const root = process.argv[2];
