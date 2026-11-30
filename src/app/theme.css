@@ -1,15 +1,15 @@
 :root {
   color-scheme: light dark;
   font: 12px/1.45 "Segoe UI", system-ui, sans-serif;
-  --light-workspace: #ebebeb;
-  --light-fg: #242424;
-  --light-muted: #636363;
-  --light-surface: #fcfcfc;
-  --light-surface-high: #f2f2f2;
-  --light-surface-hover: #e8e8e8;
-  --light-line: #dedede;
-  --light-accent: #737373;
-  --light-selected: #eaeaea;
+  --light-workspace: hsl(0, 0%, 85%);
+  --light-fg: hsl(0, 0%, 15%);
+  --light-muted: hsl(0, 0%, 50%);
+  --light-surface: hsl(0, 0%, 90%);
+  --light-surface-high: hsl(0, 0%, 95%);
+  --light-surface-hover: hsl(0, 0%, 100%);
+  --light-line: hsl(0, 0%, 85%);
+  --light-accent: hsl(0, 0%, 50%);
+  --light-selected: hsl(0, 0%, 100%);
 
   --workspace: light-dark(var(--light-workspace), rgb(from var(--light-workspace) calc(255 - r) calc(255 - g) calc(255 - b)));
   --fg: light-dark(var(--light-fg), rgb(from var(--light-fg) calc(255 - r) calc(255 - g) calc(255 - b)));

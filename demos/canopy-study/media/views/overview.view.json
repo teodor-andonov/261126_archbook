@@ -10,16 +10,21 @@
   "camera": {
     "projection": "perspective",
     "position": [
-      358,
-      -358,
-      285
+      429.923206358183,
+      -328.37029244045357,
+      252.4303568963556
     ],
     "target": [
       100,
       75,
       0
     ],
-    "verticalSize": 235
+    "verticalSize": 235,
+    "up": [
+      0,
+      0,
+      1
+    ]
   },
   "style": {
     "background": "#f3f4f0",
