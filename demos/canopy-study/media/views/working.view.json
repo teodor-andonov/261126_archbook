@@ -25,7 +25,7 @@
     "edges": true,
     "opacity": 1,
     "backgroundOpacity": 0.5,
-    "mode": "uniform",
+    "mode": "random",
     "edgeOpacity": 1
   },
   "filters": [],
