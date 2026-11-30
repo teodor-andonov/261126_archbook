@@ -3,5 +3,6 @@
   "id": "canopy-review",
   "name": "Canopy Study",
   "units": "mm",
-  "upAxis": "Z"
+  "upAxis": "Z",
+  "defaultViewId": "canopy-review:working-view"
 }

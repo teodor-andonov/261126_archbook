@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "type": "view",
+  "id": "canopy-review:working-view",
+  "name": "Working View",
+  "models": "all",
+  "camera": {
+    "projection": "perspective",
+    "position": [
+      360,
+      -340,
+      260
+    ],
+    "target": [
+      100,
+      75,
+      0
+    ],
+    "verticalSize": 220
+  },
+  "style": {
+    "background": "#6b6b6b",
+    "surface": "#808080",
+    "edge": "#000000",
+    "edges": true,
+    "opacity": 1,
+    "backgroundOpacity": 0.5,
+    "mode": "uniform",
+    "edgeOpacity": 1
+  },
+  "filters": [],
+  "annotations": []
+}
