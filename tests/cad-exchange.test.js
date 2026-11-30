@@ -60,6 +60,50 @@ test('trimmed reference survives exact STEP and 3DM conversion through both engi
   } finally { reference.delete(); }
 });
 
+test('splitting the curved canopy across its opening preserves the trimmed boundary and face orientation', async () => {
+  const { cad } = await modelEngine('smlib');
+  const owned = [];
+  const own = (shape) => (owned.push(shape), shape);
+  const ownAll = (shapes) => (owned.push(...shapes), shapes);
+  try {
+    const base = own(cad.fromStep(await readFile(new URL('canopy.step', sourceFolder), 'utf8')));
+    const [face] = ownAll(base.faces());
+    const trims = ownAll(face.edges());
+    const guide = own(cad.Line([100, -10, -10], [100, 160, -10]));
+    const cutter = own(cad.extrude(guide, 31, { direction: [0, 0, 1] }));
+    const cuts = ownAll(base.intersectionCurves(cutter));
+    assert.equal(cuts.length, 2);
+    assert(cuts.every((edge) => Math.abs(edge.length - 60) < 0.001));
+    assert.deepEqual(cuts.flatMap((edge) => [edge.start.y, edge.end.y]).sort((a, b) => a - b)
+      .map((y) => Math.round(y * 1000) / 1000), [0, 60, 90, 150]);
+
+    const cells = ownAll(face.split(cuts));
+    assert.equal(cells.length, 2);
+    assert(cells.every((cell) => ownAll(cell.wires()).length === 1));
+    assert(Math.abs(cells.reduce((area, cell) => area + cell.area, 0) - face.area) < 0.001);
+    const boundaries = cells.map((cell) => ownAll(cell.edges()));
+    const length = (edges) => edges.reduce((sum, edge) => sum + edge.length, 0);
+    assert(Math.abs(length(boundaries.flat()) - length(trims) - 2 * length(cuts)) < 0.01);
+    const follows = (edges, candidate) => {
+      for (let i = 0; i <= 16; i++) {
+        const point = candidate.pointAt(i / 16);
+        assert(edges.some((edge) => edge.distanceTo(point) < 0.1));
+      }
+    };
+    for (const trim of trims) follows(boundaries.flat(), trim);
+    for (const edges of boundaries) {
+      for (const cut of cuts) follows(edges, cut);
+      for (const edge of edges) follows([...trims, ...cuts], edge);
+    }
+    for (const cell of cells) {
+      const point = cell.center();
+      assert(cell.normalAt(point).dot(face.normalAt(point)) > 0.999999);
+    }
+  } finally {
+    for (const shape of owned.reverse()) shape.dispose?.();
+  }
+});
+
 test('mixed facade geometry rebuilds, transfers, and exports as a STEP pair and a single 3DM', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'archbook-cad-exchange-'));
   t.after(() => rm(root, { recursive: true, force: true }));

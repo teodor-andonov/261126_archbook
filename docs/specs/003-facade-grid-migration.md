@@ -49,7 +49,7 @@ Migrate the first operation of an existing Grasshopper facade workflow into Arch
 
 ## Stage 01 — Verify the exact input and cut route
 
-Status: Pending
+Status: Blocked
 
 Depends on: None
 
@@ -65,14 +65,22 @@ Depends on: None
 
 ### Acceptance
 
-- [ ] A representative base and guides retain their precise geometry and source IDs through import, or a reproducible compatibility blocker is captured for a spec decision before implementation continues.
+- [x] A representative base and guides retain their precise geometry and source IDs through import, or a reproducible compatibility blocker is captured for a spec decision before implementation continues.
 - [ ] For each guide family, the chosen cutter reach agrees with the legacy long-reach result on cut locations and subdivision within the agreed tolerance. Record the lengths and comparison evidence.
-- [ ] A curved trimmed fixture cut across an opening preserves coverage, trims and orientation within agreed tolerances. The check compares area and boundaries, and exercises more than one intersection segment.
-- [ ] A representative standalone edge produces a visible line preview and retains precise curve geometry when consumed by a dependent Model, or the required adapter work is identified with a failing reproduction.
+- [x] A curved trimmed fixture cut across an opening preserves coverage, trims and orientation within agreed tolerances. The check compares area and boundaries, and exercises more than one intersection segment.
+- [x] A representative standalone edge produces a visible line preview and retains precise curve geometry when consumed by a dependent Model, or the required adapter work is identified with a failing reproduction.
 
 ### Result
 
-Pending. Record private fixture evidence inside the ignored project folder.
+Verified on 2026-11-30 using SMLib WASM 0.6.2. Rhino 8 exported the two base B-reps as GUID-keyed STEP companions. Sampled free trims agreed within 0.1 mm and sampled normals agreed in project millimetres and Z-up. SMLib represents the periodic seam differently. The private guide conversion used endpoints for lines and confirmed straight NURBS, all vertices for polylines, and the circle's plane, radius, start and direction. The selected guides survived STEP transfer under their original GUIDs. The existing application adapters were sufficient.
+
+Selected a contiguous three-bay window of the lower facade, spanning two levels from a division line through the next division line to the physical upper trim. The bounded Grasshopper shortlist contains six candidate cells and 17 candidate edges. Selection rules, object identification and cut diagnostics are in the ignored project folder. Grid parity remains Stage 02 work.
+
+The bounds-derived reaches were 37,313 mm in each Z direction for the sampled radials and 205,379 mm in each Y direction for the sampled divisions. Against a 500,000 mm-per-direction control, four radial and two straight division cuts each produced one intersection and two regions, with maximum sampled cut and region-boundary differences below 0.001 mm. A polyline division produced two matching intersection segments at both reaches. An isolated split with those segments failed. The full grid needs subdivision of connected partial cuts.
+
+The public canopy regression checks two cut segments across an opening, both original trim boundaries, coverage area and face orientation. Chromium 158 rebuilt a private face and standalone edge through Parametric Models. The isolated edge was visible in Model Editor, and a file request rebuilt and inspected a dependent Model that checked the received curve type, length and midpoint, and the received face area. The browser used an origin-private folder handle in place of the OS folder chooser. All 19 Node tests, the production build and the existing browser verification passed.
+
+The legacy cutter extents remain the blocker. The supplied Python receives pre-extruded cutters, and the available Rhino files contain source guides and saved output rather than the extrusion settings. Recover the Grasshopper reaches for both families, or agree to use the documented long-control comparison, then resolve the remaining acceptance item before Stage 02.
 
 ## Stage 02 — Rebuild and validate the facade grid
 
