@@ -21,4 +21,4 @@
 - Keep publishable synthetic demos in demos/; exclude private inputs and disposable outputs. Preserve dependency notices and corresponding source.
 - Use npm scripts dev, build, preview, test and verify:browser. Build app, demos and notices into dist/.
 - Commit existing project changes before updates; commit completed work with focused intermediate commits for large updates. Run npm test; for meaningful UI changes inspect actual browser captures. Report versions, timings and limitations where relevant.
-- Push verified updates to origin/main by default; verify Pages deployment.
+- Work locally by default. Push to `origin/main` only when the user explicitly asks. Verify Pages deployment after an authorised push.
