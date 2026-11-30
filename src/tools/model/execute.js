@@ -65,16 +65,16 @@ export function createEvaluator(importSource, exportRhino) {
       const shapes = objects.map(({ shape }) => shape);
       const keys = objects.map(({ id }, index) => ({ id, key: 'archbook-' + (index + 1) }));
       const data = await accepted.engine.exportStep(shapes, keys.map(({ key }) => key));
-      const parts = [];
-      for (const { shape } of objects) parts.push(await accepted.engine.exportStep([shape]));
-      return { data, keys, parts, exportMs: performance.now() - start };
+      return { data, keys, exportMs: performance.now() - start };
     }
     if (action === '3dm') {
-      const entries = [];
-      for (const record of objects) {
-        entries.push({ record: publicRecord(accepted.payload.id, record), step: await accepted.engine.exportStep([record.shape]) });
+      const { engine, payload: { id, units, upAxis } } = accepted;
+      async function* entries() {
+        for (const record of objects) {
+          yield { record: publicRecord(id, record), step: await engine.exportStep([record.shape]) };
+        }
       }
-      const data = await exportRhino(entries, accepted.payload.units, accepted.payload.upAxis);
+      const data = await exportRhino(entries(), units, upAxis);
       return { data, exportMs: performance.now() - start };
     }
     throw new Error('Unknown model operation: ' + action);

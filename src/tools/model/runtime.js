@@ -219,23 +219,28 @@ export function createRuntime(initialProject, createWorker, compile, notify = ()
       const base = joinPath('outputs', cleanName(id));
       const path = base + '.' + format;
       const artifacts = [path];
+      let sidecar;
       if (format === 'step') {
+        const records = new Map(s.records.map(({ parts, ...record }) => [record.id, record]));
         const objects = result.keys.map(({ id: objectId, key }) => ({
-          key, file: cleanName(id) + '-objects/' + key + '.step',
-          record: s.records.filter(({ id }) => id === objectId).map(({ parts, ...record }) => record)[0],
+          key, record: records.get(objectId),
         }));
-        for (let index = 0; index < objects.length; index++) {
-          const part = 'outputs/' + objects[index].file;
-          await project.files.write(part, result.parts[index]);
-          artifacts.push(part);
-        }
-        await writeJSON(project.files, base + '.objects.json', {
-          schemaVersion: 1, modelId: id, geometry: cleanName(id) + '.step', objects,
-          nonGeometricObjects: s.records.filter(({ parts }) => !parts.length).map(({ parts, ...record }) => record),
-        });
-        artifacts.push(base + '.objects.json');
+        for (const { id: objectId } of result.keys) records.delete(objectId);
+        // Publish the sidecar last and fingerprint the geometry so a failed
+        // write cannot silently associate older records with a newer STEP.
+        const checksum = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(result.data));
+        const geometrySha256 = Array.from(new Uint8Array(checksum), (byte) => byte.toString(16).padStart(2, '0')).join('');
+        sidecar = {
+          schemaVersion: 2, modelId: id, geometry: cleanName(id) + '.step', geometrySha256, objects,
+          nonGeometricObjects: [...records.values()],
+        };
       }
       await project.files.write(path, result.data);
+      if (sidecar) {
+        const sidecarPath = base + '.objects.json';
+        await writeJSON(project.files, sidecarPath, sidecar);
+        artifacts.push(sidecarPath);
+      }
       return { path, artifacts, exportMs: result.exportMs };
     },
     close() {

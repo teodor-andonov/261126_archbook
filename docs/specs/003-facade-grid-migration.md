@@ -31,7 +31,7 @@ Migrate the first operation of an existing Grasshopper facade workflow into Arch
 - The file contains single-face B-reps, a closed grid circle, straight radial guides represented as lines and NURBS curves, and division guides represented as lines and polylines. The projected radial guides lie on rays through the circle centre, with both endpoints inside the circle. Each area has distinct azimuths. The guide segments themselves cannot be intersected with the circle to obtain their order.
 - The Python component receives pre-grouped, pre-ordered, already-extruded cutters through Grasshopper tree inputs. It intersects finite cutters with the trimmed base, traces regions, and falls back to native splitting. It publishes cells and unique edges with positional U/V labels, directional adjacency, provenance-derived properties and corner or endpoint normals. Normal cells are quad meshes, edges are endpoint lines, and irregular cells can be closed curves.
 - Archbook currently reads Rhino data for preview and uses GUID-keyed STEP companions for exact downstream shapes. The model loader supports relative modules and a flat parameter-control list. The worker strips preview parts from upstream records when passing inputs to a dependent Model.
-- Synthetic runs using pinned SMLib WASM 0.6.2 split a planar sheet and the public curved, trimmed canopy fixture with extruded guides and preserved area. SMLib can round-trip a standalone exact edge through curve-aware STEP APIs. Archbook's current SMLib adapter tessellates shapes as surfaces, imports body STEP, and names combined export shapes as bodies. Standalone edge integration still needs verification at the application boundary. The existing Rhino result exporter handles B-reps.
+- Synthetic runs using pinned SMLib WASM 0.6.2 split a planar sheet and the public curved, trimmed canopy fixture with extruded guides and preserved area. SMLib can round-trip a standalone exact edge through curve-aware STEP APIs. Stage 03 records verification of that path in Archbook and of mixed-geometry export.
 
 ### Agreed grid output and comparison
 
@@ -43,7 +43,9 @@ Migrate the first operation of an existing Grasshopper facade workflow into Arch
 ### Subdivision and exchange
 
 - Keep connected partial cuts that enclose regions, ignore dangling cuts with a diagnostic, and preserve valid irregular faces and holes in B-rep form. If the split cannot preserve exact coverage or topology, fail the build with area and source diagnostics so the last accepted result remains available.
-- Preview standalone edge curves and transfer them as exact geometry to dependent Models. Rebuild and internal geometry exchange have independent contracts from user-facing Export. Defer combined STEP export of cell faces and standalone edge curves, and standalone curve output in Rhino 3DM.
+- Preview standalone edge curves and transfer them as exact geometry to dependent Models. Rebuild and internal geometry exchange have independent contracts from user-facing Export.
+- STEP export writes one named combined `.step` and one `.objects.json` per Model. Match each sidecar entry's `key` to its name in the STEP file and preserve the stable object ID in `record.id`. Include standalone edge curves alongside cell faces and keep non-geometric records in the sidecar. Emit no individual geometry files.
+- Rhino 3DM export writes one `.3dm` containing both cell B-reps and standalone edge curves. Write object identity, attributes and record data to User Text for both geometry types.
 
 ## Stage 01 — Verify the exact input and cut route
 
@@ -99,6 +101,32 @@ Depends on: Stage 01
 ### Result
 
 Pending.
+
+## Stage 03 — Export mixed facade geometry
+
+Status: Complete
+
+Depends on: None. The export contract can be verified with independently authored synthetic geometry.
+
+### Work
+
+- Extend the SMLib adapter to preview and transfer standalone edges and wires. Name standalone curves in combined STEP exports alongside named cells.
+- Write the combined STEP and version 2 sidecar through the existing Export command. Include a geometry digest so consumers can identify a mismatched pair. Retain the in-memory STEP exchange for dependent Models.
+- Convert standalone curves to valid Rhino curves and use the same User Text contract as for B-reps. Convert each STEP entry as it is produced to bound intermediate memory.
+
+### References
+
+- [Engine adapters](../../src/tools/model/engines.js), [Rhino converter](../../src/tools/model/rhino-export.js), [model runtime](../../src/tools/model/runtime.js), [CAD exchange test](../../tests/cad-exchange.test.js) and [browser verification](../../scripts/verify-browser.js).
+
+### Acceptance
+
+- [x] A mixed synthetic Model produces exactly one STEP file and one sidecar. Reading the STEP locates the cell and edge geometry by the sidecar keys. Non-geometric records remain in the sidecar.
+- [x] One Rhino 3DM reopens with a valid trimmed B-rep, an exact trimmed curved edge and a multi-segment curve. Both geometry types preserve object IDs in User Text. Curve endpoints retain their direction and project-to-Rhino coordinate conversion.
+- [x] A dependent Model receives an exact native edge and the producing Model provides a line preview. The Chromium export commands and offline file request path still pass.
+
+### Result
+
+The mixed runtime test covers a trimmed face, a reversed trimmed arc, a composite curve and a record without geometry. A separate synthetic SMLib run wrote 2,860 planar sheets and 8,720 edges in one 8.72 MB STEP, then recovered every name and geometry in 2.06 seconds. The STEP writer took 1.65 seconds. The private facade grid remains to be validated in Stages 01 and 02.
 
 ## Evaluation
 

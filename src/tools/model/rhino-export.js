@@ -77,7 +77,35 @@ function explore(oc, shape, enumName, cast, own) {
   return items;
 }
 
-function convertBrep(oc, rhino, shape, own) {
+function convertEdgeCurve(oc, rhino, geom, first, last, own, reverse = false) {
+  const clipped = own(new oc.Geom_TrimmedCurve(geom, first, last, true, true));
+  if (reverse) clipped.Reverse();
+  const spline = own(oc.GeomConvert.CurveToBSplineCurve(clipped));
+  return nurbsCurve(rhino, spline, 3, own);
+}
+
+function convertStandaloneCurve(oc, rhino, shape, own) {
+  const edges = explore(oc, shape, 'TopAbs_EDGE', 'Edge', own);
+  if (!edges.length) throw new Error('STEP object does not contain any supported faces or curves.');
+  const curves = edges.map((edge) => {
+    if (oc.BRep_Tool.Degenerated(edge)) throw new Error('Degenerate edge cannot be exported as a Rhino curve.');
+    const { returnValue, First, Last } = oc.BRep_Tool.Curve(edge);
+    const reversed = edge.Orientation() === oc.TopAbs_Orientation.TopAbs_REVERSED;
+    return convertEdgeCurve(oc, rhino, own(returnValue), First, Last, own, reversed);
+  });
+  let curve = curves[0];
+  if (curves.length > 1) {
+    curve = own(new rhino.PolyCurve());
+    for (const segment of curves) {
+      if (!curve.appendSegment(segment)) throw new Error('Could not append a Rhino curve segment.');
+    }
+    if (curve.hasGap) throw new Error('STEP curve segments do not form a continuous Rhino curve.');
+  }
+  if (!curve.isValid) throw new Error('Converted Rhino curve is invalid: ' + curve.isValidWithLog()[1]);
+  return curve;
+}
+
+function convertBrep(oc, rhino, faceShapes, own) {
   const reversed = oc.TopAbs_Orientation.TopAbs_REVERSED;
   const forward = oc.TopAbs_Orientation.TopAbs_FORWARD;
   const brep = own(new rhino.Brep());
@@ -85,8 +113,6 @@ function convertBrep(oc, rhino, shape, own) {
   const loops = own(brep.loops), trims = own(brep.trims);
   const vertexPositions = [];
   const knownEdges = [];
-  const faceShapes = explore(oc, shape, 'TopAbs_FACE', 'Face', own);
-  if (!faceShapes.length) throw new Error('STEP object does not contain any supported faces.');
   const vertexAt = (pt, tolerance) => {
     const coordinates = [pt.X(), pt.Y(), pt.Z()];
     let index = vertexPositions.findIndex((other) => Math.hypot(...other.map((value, axis) => value - coordinates[axis])) < 1e-7);
@@ -113,9 +139,7 @@ function convertBrep(oc, rhino, shape, own) {
         if (!known) {
           const { returnValue, First, Last } = oc.BRep_Tool.Curve(edge);
           const geom = own(returnValue);
-          const clipped = own(new oc.Geom_TrimmedCurve(geom, First, Last, true, true));
-          const spline = own(oc.GeomConvert.CurveToBSplineCurve(clipped));
-          const converted = nurbsCurve(rhino, spline, 3, own);
+          const converted = convertEdgeCurve(oc, rhino, geom, First, Last, own);
           const tolerance = oc.BRep_Tool.Tolerance(edge);
           const start = vertexAt(own(geom.Value(First)), tolerance);
           const end = vertexAt(own(geom.Value(Last)), tolerance);
@@ -141,15 +165,16 @@ export async function exportRhino(entries, unit, upAxis) {
   const document = new rhino.File3dm();
   try {
     document.settings.modelUnitSystem = rhino.UnitSystem[units[unit] ?? 'Millimeters'];
-    for (const { step, record } of entries) {
+    for await (const { step, record } of entries) {
       const owned = [];
       const own = (value) => { owned.push(value); return value; };
       try {
         const shape = own(await replicad.importSTEP(new Blob([step])));
-        const brep = convertBrep(oc, rhino, shape.wrapped, own);
+        const faces = explore(oc, shape.wrapped, 'TopAbs_FACE', 'Face', own);
+        const geometry = faces.length ? convertBrep(oc, rhino, faces, own) : convertStandaloneCurve(oc, rhino, shape.wrapped, own);
         if (upAxis === 'Y') {
           const rotation = own(rhino.Transform.rotation(Math.PI / 2, own(rhino.Vector3d.create(1, 0, 0)), own(rhino.Point3d.create(0, 0, 0))));
-          if (!brep.transform(rotation)) throw new Error('Could not convert project Y-up geometry to Rhino Z-up.');
+          if (!geometry.transform(rotation)) throw new Error('Could not convert project Y-up geometry to Rhino Z-up.');
         }
         const attributes = own(new rhino.ObjectAttributes());
         attributes.name = record.name ?? record.id;
@@ -159,7 +184,9 @@ export async function exportRhino(entries, unit, upAxis) {
         attributes.setUserString('archbook.modelId', record.modelId);
         attributes.setUserString('archbook.objectId', record.id);
         attributes.setUserString('archbook.record', JSON.stringify(record));
-        own(document.objects).addBrep(brep, attributes);
+        const objects = own(document.objects);
+        if (faces.length) objects.addBrep(geometry, attributes);
+        else objects.addCurve(geometry, attributes);
       } catch (error) {
         throw new Error('3DM export failed for ' + record.id + ': ' + (error?.message ?? error), { cause: error });
       } finally {

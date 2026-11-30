@@ -1,8 +1,16 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
+import { nodeProjectFiles } from '../scripts/support/node-project-files.js';
 import { modelEngine, rhinoModule } from '../src/tools/model/engines.js';
+import { createEvaluator } from '../src/tools/model/execute.js';
 import { exportRhino } from '../src/tools/model/rhino-export.js';
+import { createRuntime } from '../src/tools/model/runtime.js';
+import { writeJSON } from '../src/tools/project/files.js';
+import { createProject, openProject } from '../src/tools/project/project.js';
 
 const sourceFolder = new URL('../demos/canopy-study/models/reference/', import.meta.url);
 const coordinates = (point) => [point.X, point.Y, point.Z];
@@ -50,4 +58,101 @@ test('trimmed reference survives exact STEP and 3DM conversion through both engi
       }
     }
   } finally { reference.delete(); }
+});
+
+test('mixed facade geometry rebuilds, transfers, and exports as a STEP pair and a single 3DM', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'archbook-cad-exchange-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const files = nodeProjectFiles(root);
+  await createProject(files, 'Synthetic facade', {});
+  const projectPath = 'project.json';
+  const descriptor = JSON.parse(await files.readText(projectPath));
+  await writeJSON(files, projectPath, { ...descriptor, upAxis: 'Y' });
+  for (const id of ['grid', 'detail']) {
+    const folder = 'models/' + id;
+    await files.write(folder + '/main.js', id);
+    await writeJSON(files, folder + '/model.json', {
+      schemaVersion: 1, id, name: id, engine: 'smlib', entry: 'main.js',
+      ...(id === 'detail' && { inputs: { grid: 'grid' }, inputGeometry: { grid: ['edge'] } }),
+    });
+  }
+  const referenceStep = await readFile(new URL('canopy.step', sourceFolder), 'utf8');
+  const arc = (cad) => cad.CenterArc([0, 0, 0], 10, 0, 130).trim(0.2, 0.9).reversed();
+  const modules = {
+    grid: {
+      build({ cad }) {
+        const segment = arc(cad);
+        return [
+          { id: 'cell', shape: cad.fromStep(referenceStep) },
+          { id: 'edge', name: 'Curved boundary', shape: arc(cad), attributes: { priority: 2 } },
+          { id: 'wire', shape: new cad.Wire([segment, cad.Line(segment.end, [0, 20, 5])]) },
+          { id: 'note', attributes: { description: 'No geometry' } },
+        ];
+      },
+    },
+    detail: {
+      build({ cad, inputs }) {
+        const { edge } = inputs.grid.geometry;
+        assert(edge instanceof cad.Edge);
+        assert.equal(edge.geomType, 'circle');
+        assert.deepEqual(Object.keys(inputs.grid.geometry), ['edge']);
+        return [{ id: 'measurement', attributes: { length: edge.length } }];
+      },
+    },
+  };
+  const runtime = createRuntime(await openProject(files), () => {
+    const evaluate = createEvaluator(async (id) => modules[id], exportRhino);
+    return { run: (action, payload) => evaluate({ action, payload }), close() {} };
+  }, (source, entry) => source.readText(entry));
+  t.after(() => runtime.close());
+  const { cad } = await modelEngine('smlib');
+  const originalEdge = arc(cad);
+  t.after(() => originalEdge.dispose());
+  const detail = await runtime.rebuild('detail');
+  assert(Math.abs(detail.records[0].attributes.length - originalEdge.length) < 1e-7);
+  const edgePreview = runtime.states.get('grid').records.find(({ id }) => id === 'edge').parts[0];
+  assert(edgePreview.lines.length > 6);
+
+  const stepOutput = await runtime.exportModel('grid', 'step');
+  assert.deepEqual(stepOutput.artifacts, ['outputs/grid.step', 'outputs/grid.objects.json']);
+  assert.deepEqual((await files.list('outputs')).map(({ name }) => name).sort(), ['grid.objects.json', 'grid.step']);
+  const step = await files.readText(stepOutput.path);
+  const sidecar = JSON.parse(await files.readText('outputs/grid.objects.json'));
+  assert.equal(sidecar.schemaVersion, 2);
+  assert.equal(sidecar.geometry, 'grid.step');
+  assert.equal(sidecar.geometrySha256, createHash('sha256').update(step).digest('hex'));
+  assert.deepEqual(sidecar.nonGeometricObjects.map(({ id }) => id), ['note']);
+  const { bodies, curves } = cad.fromStepModel(step, { strict: true });
+  t.after(() => {
+    bodies.forEach((shape) => shape.dispose());
+    curves.forEach(({ shape }) => shape.dispose());
+  });
+  const ids = new Map(sidecar.objects.map(({ key, record }) => [key, record.id]));
+  assert.deepEqual(bodies.map(({ name }) => ids.get(name)), ['cell']);
+  assert.deepEqual(curves.map(({ name }) => ids.get(name)), ['edge', 'wire']);
+  assert(Math.abs(curves[0].shape.length - originalEdge.length) < 1e-7);
+
+  const rhino = await rhinoModule();
+  const rhinoOutput = await runtime.exportModel('grid', '3dm');
+  assert.deepEqual(rhinoOutput.artifacts, ['outputs/grid.3dm']);
+  const document = rhino.File3dm.fromByteArray(await files.readBytes(rhinoOutput.path));
+  t.after(() => document.delete());
+  const objects = [...document.objects];
+  assert.deepEqual(objects.map(({ attributes }) => attributes.getUserString('archbook.objectId')), ['cell', 'edge', 'wire']);
+  assert(objects.every(({ geometry }) => geometry.isValid));
+  assert(objects[0].geometry instanceof rhino.Brep);
+  assert.equal(objects[0].geometry.loops.count, 2);
+  const { geometry, attributes } = objects[1];
+  assert(geometry instanceof rhino.Curve);
+  assert.equal(attributes.name, 'Curved boundary');
+  assert.equal(attributes.getUserString('priority'), '2');
+  assert.equal(JSON.parse(attributes.getUserString('archbook.record')).id, 'edge');
+  const toRhinoPoint = ({ x, y, z }) => ({ X: x, Y: -z, Z: y });
+  assert(distance(geometry.pointAtStart, toRhinoPoint(originalEdge.start)) < 1e-7);
+  assert(distance(geometry.pointAtEnd, toRhinoPoint(originalEdge.end)) < 1e-7);
+  const wire = objects[2].geometry;
+  assert(wire instanceof rhino.PolyCurve);
+  assert.equal(wire.segmentCount, 2);
+  assert.equal(wire.hasGap, false);
+  assert(distance(wire.pointAtEnd, { X: 0, Y: -5, Z: 20 }) < 1e-7);
 });
