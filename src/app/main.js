@@ -3,8 +3,9 @@ import './theme.css';
 import './style.css';
 import './docking/modular-studio-reference.css';
 import { createCommands, createContext } from '../core/commands.js';
-import { byId, createProject, newModel, openProject, sourcePath, transferProjectEntry } from '../tools/project/project.js';
+import { byId, createProject, newModel, openProject, saveDraft, sourcePath, transferProjectEntry } from '../tools/project/project.js';
 import { writeJSON } from '../tools/project/files.js';
+import { requestQueue } from '../tools/project/request-queue.js';
 import { createAutosave } from './autosave.js';
 import { commandIcon } from './command-icons.js';
 import { browserProjectFiles } from './browser-files.js';
@@ -12,15 +13,15 @@ import { browserRuntime } from './browser-runtime.js';
 import { createWorkspace, PANEL_ICONS, PANEL_LABELS } from './docking/layout.js';
 import { button, el, field, iconButton, input, select } from './dom.js';
 import { commandsPanel, panelDefinitions } from './panels.js';
-import { canvasBytes, currentView, newPage, newView, renderPage } from './presentation.js';
-import { projectSkillFiles } from './project-skill.js';
+import { newPage, newView } from './presentation.js';
+import { monitorProject } from './project-monitor.js';
+import { agentOperations, exportArtwork } from './project-operations.js';
+import { projectSkillFiles, updateProjectSkill } from './project-skill.js';
 import { annotationKey, objectKey } from './scene.js';
 import { pageDraft, pageElement, resourceDraft } from './page-drafts.js';
 import { selectedObjects, selectedPage } from './selection.js';
 
-const runtimeBase = import.meta.env.PROD ? location.href : 'https://teodor-andonov.github.io/261126_archbook/';
-const runtimeUrl = new URL('./downloads/archbook-runtime-' + __ARCHBOOK_VERSION__ + '.zip', runtimeBase).href;
-const skillFiles = projectSkillFiles(__ARCHBOOK_VERSION__, runtimeUrl);
+const skillFiles = projectSkillFiles();
 const demoBase = './demos/canopy-study/';
 const context = createContext();
 const { state } = context;
@@ -38,6 +39,11 @@ let popup;
 let previousFocus;
 let updateScheduled = false;
 let refreshQueue = Promise.resolve();
+let stopMonitor;
+let projectWork;
+let projectLockName;
+let projectWorkLock;
+let switching = false;
 const add = (id, name, execute, condition, glyph = commandIcon(id)) => commands.add(id, name, execute, condition, glyph);
 const jsonText = (value) => JSON.stringify(value, null, 2) + '\n';
 const parseJSON = (value) => JSON.parse(value.replace(/^\uFEFF/, ''));
@@ -212,8 +218,48 @@ function clearDrafts() {
   app.assignments.clear();
 }
 
-function attach(project) {
+function runProjectWork(execute, ownsLock = false) {
+  if (switching || projectWork) throw new Error('An Archbook operation is already running.');
+  const run = () => {
+    if (switching) throw new Error('Archbook is switching project folders.');
+    return execute();
+  };
+  const controller = projectWorkLock = new AbortController();
+  const operation = !ownsLock && navigator.locks
+    ? navigator.locks.request(projectLockName, { signal: controller.signal }, run)
+    : Promise.resolve().then(run);
+  projectWork = operation.finally(() => {
+    projectWork = undefined;
+    projectWorkLock = undefined;
+  });
+  return projectWork;
+}
+
+async function detach() {
+  const monitoring = stopMonitor?.();
+  stopMonitor = undefined;
+  projectWorkLock?.abort();
+  cancelBuild();
+  await Promise.allSettled([monitoring, projectWork]);
   state.runtime?.close();
+}
+
+async function changeProject(project) {
+  if (switching) throw new Error('Archbook is already switching project folders.');
+  switching = true;
+  try {
+    await detach();
+    if (project) attach(project);
+    else {
+      clearDrafts();
+      context.update({ project: null, runtime: null, selection: null, activeView: null, activePage: null, activeModel: null });
+    }
+  } finally {
+    switching = false;
+  }
+}
+
+function attach(project) {
   clearDrafts();
   const runtime = browserRuntime(project, (id, values) => {
     if (values.status === 'building') log('Building ' + id);
@@ -231,6 +277,36 @@ function attach(project) {
   });
   for (const diagnostic of project.diagnostics) log(JSON.stringify(diagnostic), 'warning');
   log('Opened ' + project.project.name + ' · ' + project.models.length + ' model packages');
+  watchProject(project, runtime);
+}
+
+function watchProject(project, runtime) {
+  const { files } = project;
+  const lockName = projectLockName = 'archbook:requests:' + project.project.id;
+  const operations = agentOperations(() => ({ ...state.project, runtime }), {
+    rebuild: (id) => rebuild(id, false, true),
+    exportModel: runModelExport,
+    artwork: runArtworkExport,
+  });
+  let queue;
+  stopMonitor = monitorProject(files, () => projectWork ? undefined : refresh(files), async (stopped) => {
+    if (switching || projectWork) return;
+    if (!navigator.locks) throw new Error('The browser does not support coordinating request processing.');
+    await navigator.locks.request(lockName, { ifAvailable: true }, async (lock) => {
+      if (!lock || stopped() || switching || projectWork) return;
+      if (!queue) {
+        await files.mkdir('.archbook/requests');
+        await files.mkdir('.archbook/results');
+        queue = requestQueue(files, operations, () => refresh(files), stopped);
+      }
+      if (stopped() || switching || projectWork) return;
+      const result = await queue((execute) => {
+        if (!stopped() && !switching && !projectWork) return runProjectWork(execute, true);
+      });
+      if (result && !stopped()) log('Agent request ' + result.requestId + ' ' + result.status +
+        (result.error ? ' · ' + result.error.message : ''), result.error ? 'error' : 'info');
+    });
+  }, (message) => log(message, 'warning'));
 }
 function refresh(files = state.project?.files) {
   const operation = refreshQueue.then(() => refreshProject(files));
@@ -257,7 +333,11 @@ async function refreshProject(files) {
   for (const entry of [app.editor.file, app.modelEditor.entry, ...app.assignments.values()].filter(Boolean)) {
     if (autosave.status(entry) !== 'Saved') continue;
     if (!movedTabs.has(entry.path)) {
-      if (entry === app.editor.file) log('Open file moved or deleted: ' + entry.path, 'warning');
+      if (entry === app.editor.file) {
+        app.editor.file = null;
+        log('Open file moved or deleted: ' + entry.path, 'warning');
+      } else if (entry === app.modelEditor.entry) app.modelEditor.id = null;
+      else app.assignments.delete(entry.path);
       continue;
     }
     const raw = await files.readText(entry.path).catch(() => undefined);
@@ -317,7 +397,7 @@ add('project.open', 'Open project folder', async () => {
   const handle = await chooseFolder();
   if (!handle) return;
   await autosave.flush();
-  attach(await openProject(browserProjectFiles(handle)));
+  await changeProject(await openProject(browserProjectFiles(handle)));
 });
 add('project.create', 'Create project folder', async () => {
   const handle = await chooseFolder();
@@ -325,7 +405,7 @@ add('project.create', 'Create project folder', async () => {
   const result = await ask('Create project', [['Name', input(handle.name)]], 'Create');
   if (result) {
     await autosave.flush();
-    attach(await createProject(browserProjectFiles(handle), nonempty(result[0]), skillFiles));
+    await changeProject(await createProject(browserProjectFiles(handle), nonempty(result[0]), skillFiles));
   }
 });
 add('project.sample', 'Copy sample project to an empty folder', async () => {
@@ -343,14 +423,31 @@ add('project.sample', 'Copy sample project to an empty folder', async () => {
     await files.write(path, await response.arrayBuffer());
   }
   for (const [path, content] of Object.entries(skillFiles)) await files.write(path, content);
-  attach(await openProject(files));
+  await changeProject(await openProject(files));
 });
 add('project.refresh', 'Refresh project from disk', async () => { await autosave.flush(); await refresh(); }, ready);
+add('project.agentSkill', 'Update Archbook agent skill', () => runProjectWork(async () => {
+  const { files } = state.project;
+  await autosave.flush(({ path }) => path === 'AGENTS.md' || path === '.gitignore' || path.startsWith('.agents/skills/archbook/'));
+  const customized = await updateProjectSkill(files, async (path, previous, content) => {
+    if (previous !== undefined) return saveDraft(files, path, previous, content);
+    try {
+      await files.readText(path);
+    } catch (error) {
+      if (error.name !== 'NotFoundError') throw error;
+      return files.write(path, content);
+    }
+    throw new Error('The file appeared on disk during the skill update: ' + path);
+  }, async (path, previous) => {
+    if (await files.readText(path) !== previous) throw new Error('The file changed on disk: ' + path);
+    await files.remove(path);
+  });
+  await refresh(files);
+  log(customized.length ? 'Updated agent guidance. Review customized files: ' + customized.join(', ') : 'Updated Archbook agent skill');
+}), ready);
 add('project.close', 'Close project', async () => {
   await autosave.flush();
-  state.runtime.close();
-  clearDrafts();
-  context.update({ project: null, runtime: null, selection: null, activeView: null, activePage: null, activeModel: null });
+  await changeProject(null);
 }, ready);
 add('project.folder', 'Create a project folder', async () => {
   const result = await ask('Create folder', [['Project-relative path', input('documents/')]], 'Create');
@@ -398,52 +495,61 @@ add('model.activate', 'Activate model', async (id) => {
   context.update({ activeModel: id }); openPanel('model');
 }, modelActive);
 
-async function rebuild(id, force = false) {
-  if (app.build) return;
+async function rebuild(id, force = false, agent = false) {
   const build = app.build = { runtime: state.runtime, id, started: false };
   render();
   try {
-    if (!state.trusted) {
+    if (!agent && !state.trusted) {
       const answer = await ask('Run executable model source?', [], 'Run trusted project code');
       if (!answer || state.runtime !== build.runtime) return;
       context.update({ trusted: true });
     }
     await autosave.flush(affectsModels);
     await refresh();
-    if (state.runtime !== build.runtime) return;
+    if (build.cancelled) throw new Error('Build was cancelled.');
     build.started = true;
-    const { tolerance } = app.modelEditor;
+    const tolerance = agent ? undefined : app.modelEditor.tolerance;
     if (id) {
-      const scope = app.modelEditor.id === id ? app.modelEditor.scope : null;
+      const scope = !agent && app.modelEditor.id === id ? app.modelEditor.scope : null;
       return await build.runtime.rebuild(id, { tolerance, scope, force });
     }
     log('Building all models');
     const results = await build.runtime.buildAll({ tolerance });
     log('Built ' + results.length + ' model packages');
+    return results;
   } catch (error) {
-    if (state.runtime === build.runtime && !build.cancelled) throw error;
+    if (agent || !build.cancelled) throw error;
   } finally {
     app.build = null;
     render();
   }
 }
-add('model.rebuild', 'Rebuild active model', (id = state.activeModel) => rebuild(id), () => modelActive() && !app.build);
-add('model.buildAll', 'Build All', () => rebuild(null), () => Boolean(state.project?.models.length) && !app.build);
-add('model.force', 'Force rebuild active model', () => rebuild(state.activeModel, true), () => modelActive() && !app.build);
-add('model.cancel', 'Cancel build', () => {
+add('model.rebuild', 'Rebuild active model', (id = state.activeModel) => runProjectWork(() => rebuild(id)), () => modelActive() && !app.build);
+add('model.buildAll', 'Build All', () => runProjectWork(() => rebuild(null)), () => Boolean(state.project?.models.length) && !app.build);
+add('model.force', 'Force rebuild active model', () => runProjectWork(() => rebuild(state.activeModel, true)), () => modelActive() && !app.build);
+function cancelBuild() {
   const build = app.build;
+  if (!build) return;
   build.cancelled = true;
+  if (!build.started) return;
   if (build.id) build.runtime.cancel(build.id);
   else build.runtime.cancelAll();
   log(build.id ? 'Cancelled ' + build.id : 'Cancelled Build All');
-}, () => Boolean(app.build?.started));
+}
+add('model.cancel', 'Cancel build', cancelBuild, () => Boolean(app.build?.started));
+async function runModelExport(id, format) {
+  const { files } = state.project;
+  const runtime = state.runtime;
+  await autosave.flush(affectsModels);
+  await refresh(files);
+  const result = await runtime.exportModel(id, format);
+  await refresh(files);
+  log('Wrote ' + result.path + ' · ' + Math.round(result.exportMs) + ' ms');
+  return result;
+}
 add('model.export', 'Export active model', async (id = state.activeModel, format) => {
   if (!format) format = (await ask('Export model', [['Format', select(['step', '3dm'])]], 'Export'))?.[0];
-  if (format) {
-    await autosave.flush(affectsModels);
-    const result = await state.runtime.exportModel(id, format);
-    log('Wrote ' + result.path + ' · ' + Math.round(result.exportMs) + ' ms'); await refresh();
-  }
+  if (format) return runProjectWork(() => runModelExport(id, format));
 }, modelActive);
 add('model.reloadParameters', 'Reload model parameters', async () => {
   if (!await discardDraft(app.modelEditor.entry, 'model parameters')) return;
@@ -706,8 +812,10 @@ add('page.element.remove', 'Remove page element', (pageId, elementId) => {
   return commands.run('selection.page', pageId);
 }, ready);
 async function flushArtwork(type, id) {
+  const { files } = state.project;
   const { path } = byId(state.project, type, id);
   await autosave.flush((job) => job.path === path || affectsModels(job));
+  await refresh(files);
   if (type === 'page') {
     const { descriptor } = byId(state.project, type, id);
     const assets = new Set(descriptor.elements.flatMap((element) => {
@@ -716,28 +824,29 @@ async function flushArtwork(type, id) {
       return [];
     }));
     await autosave.flush(({ path }) => assets.has(path));
+    await refresh(files);
   }
+}
+async function runArtworkExport(type, id, options) {
+  const runtime = state.runtime;
+  await flushArtwork(type, id);
+  const project = state.project;
+  const result = await exportArtwork(project, runtime, type, id, options);
+  await refresh(project.files);
+  log('Wrote ' + result.path + ' · ' + Math.round(result.exportMs) + ' ms');
+  return result;
 }
 add('view.export', 'Export saved view image', async (id = state.activeView) => {
   const values = await ask('Export view PNG', [['Width in pixels', input('1400', 'number')], ['Height in pixels', input('1000', 'number')]], 'Export');
   if (!values) return;
-  await flushArtwork('view', id);
-  const { descriptor } = byId(state.project, 'view', id);
-  const start = performance.now();
-  const image = await currentView(state.project, state.runtime, descriptor, Number(values[0]), Number(values[1]));
-  const path = 'outputs/' + id.replace(/[^a-z0-9_-]/gi, '_') + '.png';
-  await state.project.files.write(path, await canvasBytes(image));
-  log('Wrote ' + path + ' · ' + Math.round(performance.now() - start) + ' ms'); await refresh();
+  return runProjectWork(() => runArtworkExport('view', id, {
+    format: 'png', width: Number(values[0]), height: Number(values[1]),
+  }));
 }, viewActive);
 add('page.export', 'Export saved presentation page', async (id = state.activePage, format) => {
   if (!format) format = (await ask('Export page', [['Format', select(['pdf', 'png'])]], 'Export'))?.[0];
   if (!format) return;
-  await flushArtwork('page', id);
-  const { descriptor } = byId(state.project, 'page', id);
-  const start = performance.now();
-  const path = 'outputs/' + id.replace(/[^a-z0-9_-]/gi, '_') + '.' + format;
-  await state.project.files.write(path, await renderPage(state.project, state.runtime, descriptor, format));
-  log('Wrote ' + path + ' · ' + Math.round(performance.now() - start) + ' ms'); await refresh();
+  return runProjectWork(() => runArtworkExport('page', id, { format }));
 }, pageActive);
 
 document.querySelector('#version').textContent = 'v' + __ARCHBOOK_VERSION__ + ' · ' + __ARCHBOOK_COMMIT__;

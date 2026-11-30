@@ -217,21 +217,26 @@ export function createRuntime(initialProject, createWorker, compile, notify = ()
       const result = await worker.run(format, {});
       if (s.worker !== worker || !await fresh(id)) throw new Error('The model changed during export. Rebuild and try again.');
       const base = joinPath('outputs', cleanName(id));
+      const path = base + '.' + format;
+      const artifacts = [path];
       if (format === 'step') {
-        const objects = result.keys.map(({ id: objectId, key }, index) => ({
+        const objects = result.keys.map(({ id: objectId, key }) => ({
           key, file: cleanName(id) + '-objects/' + key + '.step',
           record: s.records.filter(({ id }) => id === objectId).map(({ parts, ...record }) => record)[0],
         }));
         for (let index = 0; index < objects.length; index++) {
-          await project.files.write('outputs/' + objects[index].file, result.parts[index]);
+          const part = 'outputs/' + objects[index].file;
+          await project.files.write(part, result.parts[index]);
+          artifacts.push(part);
         }
         await writeJSON(project.files, base + '.objects.json', {
           schemaVersion: 1, modelId: id, geometry: cleanName(id) + '.step', objects,
           nonGeometricObjects: s.records.filter(({ parts }) => !parts.length).map(({ parts, ...record }) => record),
         });
+        artifacts.push(base + '.objects.json');
       }
-      await project.files.write(base + '.' + format, result.data);
-      return { path: base + '.' + format, exportMs: result.exportMs };
+      await project.files.write(path, result.data);
+      return { path, artifacts, exportMs: result.exportMs };
     },
     close() {
       if (batch) batch.cancelled = true;

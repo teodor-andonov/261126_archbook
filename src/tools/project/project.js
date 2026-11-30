@@ -4,7 +4,7 @@ import { copyTree, joinPath, listTree, parentPath, projectPath, writeJSON } from
 export async function openProject(files) {
   const discovery = await discoverProject(files);
   if (!discovery.project) throw new Error(discovery.diagnostics[0]?.message ?? 'Project could not be opened.');
-  const tree = await listTree(files);
+  const tree = (await listTree(files)).filter(({ path }) => path !== '.archbook');
   const resources = { view: [], page: [] };
   for (const entry of tree) {
     const match = entry.kind === 'file' && /\.(view|page)\.json$/.exec(entry.path);

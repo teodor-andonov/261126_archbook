@@ -27,6 +27,10 @@ export function browserProjectFiles(root) {
     async readBytes(path) {
       return new Uint8Array(await (await (await file(path)).getFile()).arrayBuffer());
     },
+    async stat(path) {
+      const snapshot = await (await file(path)).getFile();
+      return [snapshot.lastModified, snapshot.size];
+    },
     async write(path, value) {
       const stream = await (await file(path, true)).createWritable();
       try {

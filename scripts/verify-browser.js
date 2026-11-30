@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { performance } from 'node:perf_hooks';
-import { chromiumLaunchOptions } from '../src/cli/render.js';
+import { chromiumLaunchOptions } from './support/browser-launch.js';
 import { rhinoModule } from '../src/tools/model/engines.js';
 
 const artifact = 'output/playwright';
@@ -58,15 +58,38 @@ try {
       async function read(folder, name) {
         return (await (await folder.getFileHandle(name)).getFile()).text();
       }
-      return { guidance: await read(project, 'AGENTS.md'), skill: await read(archbook, 'SKILL.md') };
+      return { guidance: await read(project, 'AGENTS.md'), skill: await read(archbook, 'SKILL.md'),
+        requests: await read(await archbook.getDirectoryHandle('references'), 'requests.md') };
     }, directory);
     assert.match(files.guidance, /\.agents\/skills\/archbook\/SKILL\.md/);
     assert.match(files.skill, /model\.buildAll/);
-    const url = files.skill.match(/\]\((https?:\/\/[^)]+\/downloads\/archbook-runtime-[^/)]+\.zip)\)/)?.[1];
-    assert(url, 'Expected a versioned runtime download URL');
-    assert.equal(new URL(url).origin, new URL(page.url()).origin);
-    assert((await page.request.head(url)).ok(), 'Runtime download is available');
-    return url;
+    assert.match(files.requests, /\.archbook\/requests\//);
+    assert.match(files.requests, /\.archbook\/results\//);
+  }
+  async function submit(operations, id = crypto.randomUUID()) {
+    await page.evaluate(async ({ operations, id }) => {
+      const root = await navigator.storage.getDirectory();
+      const archbook = await root.getDirectoryHandle('.archbook', { create: true });
+      const requests = await archbook.getDirectoryHandle('requests', { create: true });
+      const file = await requests.getFileHandle(id + '.json', { create: true });
+      const stream = await file.createWritable();
+      await stream.write(JSON.stringify({ schemaVersion: 1, operations }));
+      await stream.close();
+    }, { operations, id });
+    return id;
+  }
+  async function requestResult(id) {
+    const path = '.archbook/results/' + id + '.json';
+    const deadline = performance.now() + 30000;
+    while (performance.now() < deadline) {
+      const result = await projectFile(path).then(JSON.parse, () => null).catch((error) => {
+        if (!(error instanceof SyntaxError)) throw error;
+        return null;
+      });
+      if (result && result.status !== 'running') return result;
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+    throw new Error('Timed out waiting for ' + path + '. Status: ' + await status.textContent());
   }
   await page.locator('#show-commands').click();
   assert.equal(await popup.getByRole('heading').textContent(), 'Commands');
@@ -107,7 +130,7 @@ try {
   await command('Use light theme');
   await command('Copy sample project to an empty folder');
   await waitStatus(/Opened Canopy Study/);
-  const runtimeUrl = await verifySkill();
+  await verifySkill();
   const editor = page.locator('[data-panel=editor]');
   const file = page.locator('[data-panel=project] [title="models/canopy/main.js"]');
   await file.click({ button: 'right' });
@@ -127,9 +150,12 @@ try {
   await page.screenshot({ path: artifact + '/text-editor-dark.png' });
   await command('Use light theme');
   const baseline = await projectFile(sourcePath);
-  await projectFile(sourcePath, baseline + '\n// external review\n');
+  await projectFile(sourcePath, baseline + '\n// automatic disk refresh\n');
+  await editor.locator('.cm-content').getByText('// automatic disk refresh', { exact: true }).waitFor();
+  // Type first, then change the disk version before the debounced autosave.
   await editor.locator('.cm-content').press('Control+End');
   await page.keyboard.insertText('\n// retained draft\n');
+  await projectFile(sourcePath, baseline + '\n// external review\n');
   await waitStatus(/changed on disk/);
   assert.match(await editor.locator('.cm-content').textContent(), /retained draft/);
   assert.match(await projectFile(sourcePath), /external review/);
@@ -300,17 +326,36 @@ try {
     await writeFile(artifact + '/' + file, bytes);
   }
   await page.evaluate(() => navigator.serviceWorker.ready);
-  assert.equal(await page.evaluate(async (url) => Boolean(await caches.match(url)), runtimeUrl), false);
   await context.setOffline(true);
   await page.reload();
   await page.locator('#show-commands').waitFor();
   assert.deepEqual((await group.getByRole('tab').allTextContents()).slice(0, 2), ['Parametric Models', 'Model Editor']);
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
-  await context.setOffline(false);
   await command('Open project folder');
   await waitStatus(/Opened Canopy Study/);
   assert.match(await projectFile(sourcePath), /external review/);
   assert.equal(JSON.parse(await projectFile('media/pages/study.page.json')).elements[0].text, 'Canopy study / review');
+  const stale = await requestResult(await submit([{ command: 'model.export', modelId: 'canopy', format: 'step' }]));
+  assert.equal(stale.status, 'failed');
+  assert.match(stale.error.message, /Rebuild/);
+  const agent = await requestResult(await submit([
+    { command: 'project.inspect' },
+    { command: 'model.rebuild', modelId: 'canopy' },
+    { command: 'model.inspect', modelId: 'canopy' },
+    { command: 'model.export', modelId: 'canopy', format: 'step' },
+    { command: 'model.export', modelId: 'canopy', format: '3dm' },
+    { command: 'model.buildAll' },
+    { command: 'view.export', viewId: 'overview', width: 640, height: 480 },
+    { command: 'page.export', pageId: 'study', format: 'png' },
+    { command: 'page.export', pageId: 'study', format: 'pdf' },
+  ]));
+  assert.equal(agent.status, 'succeeded', JSON.stringify(agent));
+  assert.equal(agent.results[1].count, 4);
+  assert.equal(agent.results[2].matching, 4);
+  assert(agent.results[3].artifacts.includes('outputs/canopy.objects.json'));
+  assert(agent.results[3].artifacts.some((path) => path.startsWith('outputs/canopy-objects/')));
+  await page.screenshot({ path: artifact + '/agent-request-offline.png' });
+  await context.setOffline(false);
   await command('Open Commands');
   await page.getByRole('tab', { name: 'Commands', exact: true }).waitFor();
   await page.locator('#show-commands').click();
@@ -330,9 +375,9 @@ try {
   await command('Create project folder');
   await page.getByRole('button', { name: 'Create', exact: true }).click();
   await waitStatus(/Opened empty-project/);
-  assert.equal(await verifySkill('empty-project'), runtimeUrl);
+  await verifySkill('empty-project');
   assert.deepEqual(errors, []);
-  console.log('Chromium ' + browser.version() + ' verified layout, autosave, editors, CAD exports, offline shell and project skill in ' +
+  console.log('Chromium ' + browser.version() + ' verified layout, disk sync, autosave, editors, CAD exports, offline agent requests and project skill in ' +
     Math.round(performance.now() - started) + ' ms.');
 } finally {
   await browser.close();

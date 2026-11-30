@@ -7,6 +7,7 @@ import {
 const glyphs = {
   'project.open': FolderOpen, 'project.create': FolderPlus, 'project.sample': Copy, 'project.refresh': RefreshCw,
   'project.close': X, 'project.folder': FolderPlus, 'project.move': Move, 'project.duplicate': Copy, 'project.delete': Trash2,
+  'project.agentSkill': FileText,
   'workspace.reset': RotateCcw, 'workspace.maximize': Maximize, 'panel.commands.popup': ListFilter,
   'theme.system': Monitor, 'theme.light': Sun, 'theme.dark': Moon, 'autosave.retry': RefreshCw,
   'model.new': SquarePlus, 'model.activate': SlidersHorizontal, 'model.rebuild': Play, 'model.buildAll': Layers3,
