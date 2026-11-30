@@ -448,6 +448,7 @@ function setTheme(mode) {
   else document.documentElement.dataset.theme = mode;
   try { localStorage.setItem('archbook:theme', mode); } catch {}
   document.querySelector('meta[name=theme-color]').content = getComputedStyle(document.body).backgroundColor;
+  render();
 }
 try {
   const saved = localStorage.getItem('archbook:theme');

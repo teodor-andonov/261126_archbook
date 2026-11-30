@@ -16,6 +16,7 @@ import { pageProperties } from './page-properties.js';
 import { selectedObjects, selectedPage } from './selection.js';
 import { showMenu } from './context-menu.js';
 import { createScene, objectKey } from './scene.js';
+import { viewerSelectionColor } from './selection-highlight.js';
 import { defaultCamera, workingView } from '../tools/project/views.js';
 import { panelSave } from './panel-save.js';
 
@@ -272,14 +273,15 @@ function viewer(panel, app) {
   let viewOptions;
   let loadedProject;
   let start;
+  let selectionColor;
   const fallback = workingView('fallback');
   function overlayNow() {
     if (!stage || !overlay.width) return;
     const ctx = overlay.getContext('2d');
     ctx.clearRect(0, 0, overlay.width, overlay.height);
     stage.overlay(ctx, {
-      selection: selectedObjects(state),
       annotationId: state.selection?.viewId === state.viewerView ? state.selection?.annotationId : undefined,
+      selectionColor,
     });
   }
   function resize() {
@@ -346,6 +348,8 @@ function viewer(panel, app) {
       displaySignature = display;
       displayedRecords = all;
     }
+    selectionColor = viewerSelectionColor(overlay);
+    stage.setSelection(selection, selectionColor);
     summary.textContent = all.length ? all.length + ' objects' : '';
     const stale = [...(state.runtime?.states ?? [])].filter(([, model]) => model.records.length && model.status !== 'ready');
     banner.textContent = !state.project ? 'Open a project or load the sample from Commands.' : !all.length

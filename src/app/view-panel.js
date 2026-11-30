@@ -3,6 +3,7 @@ import { el, field, group, iconButton, input, jsonInput, select, toolbar } from 
 import { showMenu } from './context-menu.js';
 import { resourceDraft } from './page-drafts.js';
 import { annotationKey, createScene } from './scene.js';
+import { viewerSelectionColor } from './selection-highlight.js';
 import { panelSave } from './panel-save.js';
 
 const tools = [
@@ -46,6 +47,7 @@ export function buildViewPanel(panel, app) {
   let loaded;
   let records;
   let displaySignature;
+  let selectionColor;
   const current = () => resourceDraft(app, 'view', state.activeView)?.draft;
 
   function redraw() {
@@ -53,7 +55,7 @@ export function buildViewPanel(panel, app) {
     const ctx = overlay.getContext('2d');
     ctx.clearRect(0, 0, overlay.width, overlay.height);
     const selection = state.selection?.viewId === state.activeView ? state.selection.annotationId : undefined;
-    stage.overlay(ctx, { annotationId: selection, pending: firstPoint });
+    stage.overlay(ctx, { annotationId: selection, selectionColor, pending: firstPoint });
   }
 
   function resize() {
@@ -143,6 +145,7 @@ export function buildViewPanel(panel, app) {
     if (!view) { loaded = undefined; hint.textContent = ''; return; }
     try { ensureStage(state.project.project.upAxis ?? 'Z'); }
     catch (error) { frame.hidden = true; empty.hidden = false; empty.textContent = 'WebGL unavailable: ' + error.message; return; }
+    selectionColor = viewerSelectionColor(overlay);
     const signature = JSON.stringify(view.camera);
     if (loaded !== view || cameraSignature !== signature) {
       stage.setCamera(view.camera);

@@ -20,6 +20,7 @@
   --line: light-dark(var(--light-line), rgb(from var(--light-line) calc(255 - r) calc(255 - g) calc(255 - b)));
   --accent: light-dark(var(--light-accent), rgb(from var(--light-accent) calc(255 - r) calc(255 - g) calc(255 - b)));
   --selected: light-dark(var(--light-selected), rgb(from var(--light-selected) calc(255 - r) calc(255 - g) calc(255 - b)));
+  --viewer-selection: light-dark(#2563eb, #8ab4ff);
   --dialog-shadow: 0 12px 48px #0005;
   --menu-shadow: 0 5px 20px #0004;
   --sheet-shadow: 0 2px 12px #0003;
@@ -30,6 +31,7 @@
 }
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
+.viewer-overlay { color: var(--viewer-selection); }
 .code-host .cm-editor, .code-host .cm-gutters { color: var(--fg); background: var(--surface); }
 .code-host .cm-gutters { border-color: var(--line); color: var(--muted); }
 .code-host .cm-activeLine, .code-host .cm-activeLineGutter { background: var(--surface-high); }

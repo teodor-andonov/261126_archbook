@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { performance } from 'node:perf_hooks';
@@ -18,6 +19,9 @@ try {
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (error) => errors.push(error));
+  page.on('console', (message) => {
+    if (message.type() === 'error' && message.text().includes('THREE.')) errors.push(message.text());
+  });
   await page.goto(process.argv[2] ?? 'http://127.0.0.1:4387/');
   assert.equal(await page.evaluate(() => window.nativeFolderPickerAvailable), true);
   const popup = page.locator('#popup');
@@ -141,7 +145,6 @@ try {
   const working = JSON.parse(await projectFile(workingPath));
   assert.equal(defaultViewId, working.id);
   assert.equal(working.models, 'all');
-  assert.equal(working.style.backgroundOpacity, 0);
   const editor = page.locator('[data-panel=editor]');
   const file = page.locator('[data-panel=project] [title="models/canopy/main.js"]');
   await file.click({ button: 'right' });
@@ -220,6 +223,7 @@ try {
   await model.getByRole('button', { name: 'Save', exact: true }).click();
   await waitStatus(/Saved parameters for Canopy study/);
   assert.equal(JSON.parse(await projectFile('models/canopy/parameters.json')).depth, 34);
+  await page.getByRole('tab', { name: 'Project Explorer', exact: true }).click();
   await command('Open Object Explorer');
   await verifyToolbar('objects');
   await page.locator('[data-panel=objects]').getByRole('button', { name: 'Support 2', exact: true }).click();
@@ -236,27 +240,62 @@ try {
   const viewer = page.locator('[data-panel=viewer]');
   await verifyToolbar('viewer');
   await inspector.getByRole('heading', { name: 'Support 2', exact: true }).waitFor();
+  const modelCanvas = viewer.locator('.model-canvas > canvas').first();
+  const imageHash = async (canvas) => createHash('sha256').update(await canvas.evaluate((element) => element.toDataURL())).digest('hex');
+  const modelImage = () => imageHash(modelCanvas);
+  const objects = page.locator('[data-panel=objects]');
+  const objectsTab = page.getByRole('tab', { name: 'Object Explorer', exact: true });
+  const support = objects.getByRole('button', { name: 'Support 2', exact: true });
+  const canopy = objects.getByRole('button', { name: 'Trimmed canopy', exact: true });
+  const edgeRail = objects.getByRole('button', { name: 'Edge rail 1', exact: true });
   await command('Clear selection');
   await inspector.getByRole('heading', { name: 'View', exact: true }).waitFor();
+  const unselected = await modelImage();
+  await objectsTab.click();
+  await canopy.click();
+  await inspector.getByRole('heading', { name: 'Trimmed canopy', exact: true }).waitFor();
+  const selectedCanopy = await modelImage();
+  assert.notEqual(selectedCanopy, unselected);
+  await edgeRail.click({ modifiers: ['Shift'] });
+  assert.equal(await objects.locator('.tree-entry.selected').count(), 2);
+  const selectedBoth = await modelImage();
+  assert.notEqual(selectedBoth, selectedCanopy);
+  await viewer.screenshot({ path: artifact + '/object-selection-light.png' });
+  const lightModelImage = await modelCanvas.evaluate((canvas) => canvas.toDataURL());
+  await page.emulateMedia({ colorScheme: 'light' });
+  await command('Use system theme');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.waitForFunction(({ canvas, snapshot }) => canvas.toDataURL() !== snapshot, {
+    canvas: await modelCanvas.elementHandle(), snapshot: lightModelImage,
+  });
+  await viewer.screenshot({ path: artifact + '/object-selection-dark.png' });
+  await command('Use light theme');
+  assert.equal(await modelImage(), selectedBoth);
+  await edgeRail.click({ modifiers: ['Shift'] });
+  assert.equal(await modelImage(), selectedCanopy);
+  await support.click();
+  await modelTab.click();
+  await command('Clear selection');
+  assert.equal(await modelImage(), unselected);
   assert.equal(await viewer.getByLabel('Saved view').inputValue(), defaultViewId);
   const opacity = inspector.getByLabel('Background opacity');
-  assert.equal(await opacity.inputValue(), '0');
-  const modelCanvas = viewer.locator('.model-canvas > canvas').first();
-  const readBackgroundAlpha = (canvas) => {
+  assert.equal(await opacity.inputValue(), String(working.style.backgroundOpacity ?? 1));
+  const readBackground = (canvas) => {
     const gl = canvas.getContext('webgl2');
     const pixel = new Uint8Array(4);
     gl.readPixels(2, 2, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
-    return pixel[3];
+    return [...pixel];
   };
-  const backgroundAlpha = () => modelCanvas.evaluate(readBackgroundAlpha);
-  assert.equal(await backgroundAlpha(), 0);
+  const background = () => modelCanvas.evaluate(readBackground);
+  const backgroundAlpha = async () => (await background())[3];
+  assert(Math.abs(await backgroundAlpha() - (working.style.backgroundOpacity ?? 1) * 255) <= 1);
   for (const value of [0, 0.5, 1]) {
     await command('Use light theme');
-    if (value) {
-      const before = JSON.parse(await projectFile(workingPath)).style.backgroundOpacity;
+    const before = JSON.parse(await projectFile(workingPath)).style.backgroundOpacity ?? 1;
+    if (value !== before) {
       await opacity.fill(String(value));
       await opacity.press('Tab');
-      assert.equal(JSON.parse(await projectFile(workingPath)).style.backgroundOpacity, before);
+      assert.equal(JSON.parse(await projectFile(workingPath)).style.backgroundOpacity ?? 1, before);
       assert(Math.abs(await backgroundAlpha() - before * 255) <= 1);
       await inspector.getByRole('button', { name: 'Save', exact: true }).click();
       await waitStatus(/Saved Working View/);
@@ -268,6 +307,12 @@ try {
       }, { canvas: await modelCanvas.elementHandle(), value });
       assert.equal(JSON.parse(await projectFile(workingPath)).style.backgroundOpacity, value);
     }
+    const backgroundBeforeSelection = await background();
+    await objectsTab.click();
+    await support.click();
+    assert.deepEqual(await background(), backgroundBeforeSelection);
+    await modelTab.click();
+    await command('Clear selection');
     await page.screenshot({ path: artifact + '/working-view-light-' + value + '.png' });
     await command('Use dark theme');
     await page.screenshot({ path: artifact + '/working-view-dark-' + value + '.png' });
@@ -303,22 +348,54 @@ try {
   await viewPanel.getByRole('button', { name: 'Save', exact: true }).click();
   await waitStatus(/Saved Canopy overview/);
   assert.notDeepEqual(JSON.parse(await projectFile(viewPath)).camera, originalView.camera);
+  const annotationCanvas = viewPanel.locator('.viewer-overlay');
+  const annotationImage = () => imageHash(annotationCanvas);
+  const annotationPixel = (x, y) => annotationCanvas.evaluate((canvas, { x, y }) =>
+    [...canvas.getContext('2d').getImageData(x, y, 1, 1).data], { x, y });
+  const anchor = await annotationCanvas.evaluate((canvas) => {
+    const { width, height } = canvas;
+    const { data } = canvas.getContext('2d').getImageData(0, 0, width, height);
+    const green = (i) => data[i] === 36 && data[i + 1] === 55 && data[i + 2] === 46 && data[i + 3] === 255;
+    for (let i = width * 4; i < data.length - width * 4; i += 4) {
+      if (green(i) && green(i - 4) && green(i + 4) && green(i - width * 4) && green(i + width * 4)) {
+        return { x: i / 4 % width, y: Math.floor(i / 4 / width) };
+      }
+    }
+  });
+  assert(anchor, 'Expected the existing object-linked annotation dot');
+  const originalMarks = await annotationImage();
+  await viewCanvas.click({ position: anchor });
+  assert.equal(await inspector.getByLabel('Text', { exact: true }).inputValue(), 'Support 2');
+  assert.notEqual(await annotationImage(), originalMarks);
   for (const [index, type] of ['Label', 'Point', 'Line', 'Arrow'].entries()) {
     await viewPanel.getByRole('button', { name: type, exact: true }).click();
     const point = { x: 42 + index * 42, y: 90 + index * 46 };
     await viewCanvas.click({ position: point });
-    if (index > 1) await viewCanvas.click({ position: { x: point.x + 66, y: point.y } });
+    if (index > 1) await viewCanvas.click({ position: { x: point.x + 66, y: point.y + (type === 'Arrow' ? -40 : 0) } });
     await inspector.getByRole('heading', { name: type, exact: true }).waitFor();
     if (type === 'Label') {
       const label = inspector.getByLabel('Text', { exact: true });
       await label.fill('Review label');
       await label.press('Tab');
     }
+    const selectedMark = await annotationImage();
+    const corner = type === 'Arrow' && await annotationPixel(point.x - 5, point.y - 45);
     await viewCanvas.click({ position: { x: viewBounds.width - 24, y: 40 } });
     await inspector.getByRole('heading', { name: 'View', exact: true }).waitFor();
+    const clearedMark = await annotationImage();
+    assert.notEqual(clearedMark, selectedMark, type + ' should have a selection highlight');
+    if (corner) assert.deepEqual(await annotationPixel(point.x - 5, point.y - 45), corner);
     await viewCanvas.click({ position: point });
     await inspector.getByRole('heading', { name: type, exact: true }).waitFor();
+    assert.notEqual(await annotationImage(), clearedMark, type + ' should highlight again when selected');
   }
+  await viewPanel.screenshot({ path: artifact + '/annotation-selection-light.png' });
+  const lightArrow = await annotationImage();
+  await command('Use dark theme');
+  assert.notEqual(await annotationImage(), lightArrow);
+  await viewPanel.screenshot({ path: artifact + '/annotation-selection-dark.png' });
+  await command('Use light theme');
+  assert.equal(await annotationImage(), lightArrow);
   await viewPanel.getByRole('button', { name: 'Line', exact: true }).click();
   await viewCanvas.click({ position: { x: 250, y: 50 } });
   await page.keyboard.press('Escape');
@@ -339,6 +416,20 @@ try {
   await page.locator('.form-dialog').getByLabel('Height in pixels').fill('800');
   await page.locator('.form-dialog').getByRole('button', { name: 'Export', exact: true }).click();
   await waitStatus(/Wrote outputs\/overview\.png/);
+  const exportedView = () => page.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    const outputs = await root.getDirectoryHandle('outputs');
+    const file = await (await outputs.getFileHandle('overview.png')).getFile();
+    return new Uint8Array(await file.arrayBuffer()).toBase64();
+  });
+  const selectedExport = await exportedView();
+  await viewCanvas.click({ position: { x: viewBounds.width - 24, y: 40 } });
+  await inspector.getByRole('heading', { name: 'View', exact: true }).waitFor();
+  const clearedExport = await requestResult(await submit([
+    { command: 'view.export', viewId: 'overview', width: 1000, height: 800 },
+  ]));
+  assert.equal(clearedExport.status, 'succeeded');
+  assert.equal(await exportedView() === selectedExport, true, 'Selection must not affect exported PNGs');
   const alphaResult = await requestResult(await submit([
     { command: 'view.export', viewId: defaultViewId, width: 640, height: 480 },
   ]));

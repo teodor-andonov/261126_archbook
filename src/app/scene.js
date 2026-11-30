@@ -1,12 +1,24 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { defaultCamera } from '../tools/project/views.js';
+import { createSelectionHighlight } from './selection-highlight.js';
 
 const colors = ['#829f93', '#c4795c', '#798ea2', '#a99a79', '#a78eae', '#789f9e'];
 export const objectKey = ({ modelId, id }) => JSON.stringify([modelId, id]);
 export const annotationKey = (annotation, index) => annotation.id ?? 'legacy:' + index;
 
 const vector = (value) => new THREE.Vector3(...value);
+
+function outlineAnnotationPath(context, path, color, width = 0) {
+  if (!color) return;
+  context.save();
+  context.lineCap = context.lineJoin = 'round';
+  context.strokeStyle = color;
+  context.lineWidth = width + 3;
+  context.stroke(path);
+  context.restore();
+}
+
 function filterRecord(record, filter) {
   if (filter.type && record.type !== filter.type) return false;
   if (filter.group && !record.groups?.includes(filter.group)) return false;
@@ -54,6 +66,10 @@ export function createScene(upAxis = 'Z', canvas) {
   let width = 1, height = 1;
   let settings = defaultCamera;
   let data = {};
+  let selection;
+  let selectionColor;
+  let selectedKeys = new Set();
+  let selectionHighlight;
 
   function updateCamera() {
     const aspect = width / height;
@@ -70,7 +86,12 @@ export function createScene(upAxis = 'Z', canvas) {
   function setCamera(value) {
     settings = { ...defaultCamera, ...value };
     const old = controls;
-    camera = settings.projection === 'orthographic'
+    const orthographic = settings.projection === 'orthographic';
+    if (camera && Boolean(camera.isOrthographicCamera) !== orthographic) {
+      selectionHighlight?.dispose();
+      selectionHighlight = undefined;
+    }
+    camera = orthographic
       ? new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 1e8)
       : new THREE.PerspectiveCamera(38, width / height, 0.1, 1e8);
     camera.up.copy(vector(settings.up ?? (upAxis === 'Y' ? [0, 1, 0] : [0, 0, 1])));
@@ -127,11 +148,13 @@ export function createScene(upAxis = 'Z', canvas) {
         color, roughness: 0.78, side: THREE.DoubleSide, flatShading: true, opacity: alpha, transparent: alpha < 1,
       }));
       mesh.userData.record = record;
+      mesh.userData.selectionKey = key;
       objects.add(mesh);
       if (!part.lines?.length && style.edges !== false) {
         const opacity = style.edgeOpacity ?? 0.72;
         const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geometry, 22),
           new THREE.LineBasicMaterial({ color: style.edge ?? '#444444', transparent: opacity < 1, opacity }));
+        edges.userData.selectionKey = key;
         objects.add(edges);
       }
     }
@@ -147,6 +170,7 @@ export function createScene(upAxis = 'Z', canvas) {
           color: style.edge ?? color, opacity: style.edgeOpacity ?? 1, transparent: style.edgeOpacity < 1,
         }));
       item.userData.record = record;
+      item.userData.selectionKey = key;
       objects.add(item);
     }
     anchors.set(key, bounds);
@@ -173,13 +197,30 @@ export function createScene(upAxis = 'Z', canvas) {
   }
 
   function draw() {
-    if (camera) renderer.render(scene, camera);
+    if (!camera) return;
+    const selected = selectedKeys.size && objects.children.filter((item) => selectedKeys.has(item.userData.selectionKey) &&
+      item.visible && item.material.visible && item.material.opacity > 0);
+    if (selected?.length) {
+      selectionHighlight ??= createSelectionHighlight(renderer, scene, camera, width, height);
+      selectionHighlight.draw(camera, selected, selectionColor);
+    } else renderer.render(scene, camera);
+  }
+
+  function setSelection(references, color) {
+    if (references === selection && color === selectionColor) return;
+    selectionColor = color;
+    if (references !== selection) {
+      selection = references;
+      selectedKeys = new Set(references.map(objectKey));
+    }
+    if (references.length || selectionHighlight) draw();
   }
 
   function resize(w, h) {
     width = Math.max(1, Math.round(w));
     height = Math.max(1, Math.round(h));
     renderer.setSize(width, height, false);
+    selectionHighlight?.resize(width, height);
     updateCamera();
     draw();
   }
@@ -236,18 +277,7 @@ export function createScene(upAxis = 'Z', canvas) {
     })?.key;
   }
 
-  function drawOutline(context, [left, top, right, bottom]) {
-    context.save();
-    context.strokeStyle = '#fff';
-    context.lineWidth = 3;
-    context.strokeRect(left, top, right - left, bottom - top);
-    context.strokeStyle = '#444';
-    context.lineWidth = 1;
-    context.strokeRect(left, top, right - left, bottom - top);
-    context.restore();
-  }
-
-  function overlay(context, { annotationId, selection = [], pending } = {}) {
+  function overlay(context, { annotationId, selectionColor, pending } = {}) {
     annotationHits = [];
     const fontSize = Math.max(11, Math.min(width, height) * 0.025);
     context.font = fontSize + 'px Arial';
@@ -257,27 +287,28 @@ export function createScene(upAxis = 'Z', canvas) {
       const bounds = annotation.object && anchors.get(objectKey(annotation.object));
       if (annotation.object && (!bounds || bounds.isEmpty())) continue;
       const at = annotation.at ?? (bounds && bounds.getCenter(new THREE.Vector3()).toArray());
+      const highlight = annotationId === key ? selectionColor : undefined;
       context.strokeStyle = context.fillStyle = annotation.color ?? '#24372e';
       context.lineWidth = Math.max(1, fontSize * 0.09);
       if (annotation.from && annotation.to) {
         const from = project(annotation.from);
         const to = project(annotation.to);
         annotationHits.push({ key, segment: [from, to] });
-        context.beginPath();
-        context.moveTo(...from);
-        context.lineTo(...to);
-        context.stroke();
+        const shaft = new Path2D();
+        shaft.moveTo(...from);
+        shaft.lineTo(...to);
+        outlineAnnotationPath(context, shaft, highlight, context.lineWidth);
+        let head;
         if (annotation.type === 'arrow') {
           const angle = Math.atan2(to[1] - from[1], to[0] - from[0]);
-          context.beginPath();
-          context.moveTo(...to);
-          for (const offset of [-0.55, 0.55]) context.lineTo(to[0] - 10 * Math.cos(angle + offset), to[1] - 10 * Math.sin(angle + offset));
-          context.closePath(); context.fill();
+          head = new Path2D();
+          head.moveTo(...to);
+          for (const offset of [-0.55, 0.55]) head.lineTo(to[0] - 10 * Math.cos(angle + offset), to[1] - 10 * Math.sin(angle + offset));
+          head.closePath();
+          outlineAnnotationPath(context, head, highlight);
         }
-        if (annotationId === key) drawOutline(context, [
-          Math.min(from[0], to[0]) - 5, Math.min(from[1], to[1]) - 5,
-          Math.max(from[0], to[0]) + 5, Math.max(from[1], to[1]) + 5,
-        ]);
+        context.stroke(shaft);
+        if (head) context.fill(head);
       }
       if (at) {
         const [x, y] = project(at);
@@ -285,18 +316,21 @@ export function createScene(upAxis = 'Z', canvas) {
         const rectangle = [x - 5, y - fontSize / 2 - 7, x + labelWidth, y + 7];
         annotationHits.push({ key, bounds: rectangle });
         if (annotation.type === 'point' || annotation.object) {
-          context.beginPath(); context.arc(x, y, 2.5, 0, Math.PI * 2); context.fill();
+          const dot = new Path2D();
+          dot.arc(x, y, 2.5, 0, Math.PI * 2);
+          outlineAnnotationPath(context, dot, highlight);
+          context.fill(dot);
         }
         if (annotation.text) {
           context.save();
-          context.globalAlpha = data.style?.backgroundOpacity ?? 1;
-          context.strokeStyle = data.style?.background ?? '#f2f2f2';
-          context.lineWidth = 4;
+          if (highlight) context.lineJoin = 'round';
+          context.globalAlpha = highlight ? 1 : data.style?.backgroundOpacity ?? 1;
+          context.strokeStyle = highlight ?? data.style?.background ?? '#f2f2f2';
+          context.lineWidth = highlight ? 3 : 4;
           context.strokeText(annotation.text, x + 7, y - 4);
           context.restore();
           context.fillText(annotation.text, x + 7, y - 4);
         }
-        if (annotationId === key) drawOutline(context, rectangle);
       }
     }
     if (data.analysis?.legend) {
@@ -315,14 +349,6 @@ export function createScene(upAxis = 'Z', canvas) {
         context.fillText(label, x + fontSize + 3, y);
       }
     }
-    for (const reference of selection) {
-      const bounds = anchors.get(objectKey(reference));
-      if (!bounds || bounds.isEmpty()) continue;
-      const corners = [bounds.min.x, bounds.max.x].flatMap((x) =>
-        [bounds.min.y, bounds.max.y].flatMap((y) => [bounds.min.z, bounds.max.z].map((z) => project([x, y, z]))));
-      const xs = corners.map(([x]) => x), ys = corners.map(([, y]) => y);
-      drawOutline(context, [Math.min(...xs) - 3, Math.min(...ys) - 3, Math.max(...xs) + 3, Math.max(...ys) + 3]);
-    }
     if (pending) {
       const [x, y] = project(pending);
       context.fillStyle = '#444';
@@ -332,12 +358,12 @@ export function createScene(upAxis = 'Z', canvas) {
 
   setCamera(settings);
   return {
-    canvas: renderer.domElement, resize, draw, setCamera, snapshot, setRecords, frame, pick, connectControls, overlay,
+    canvas: renderer.domElement, resize, draw, setCamera, snapshot, setRecords, setSelection, frame, pick, connectControls, overlay,
     annotationPosition, pickAnnotation,
     onChange(callback) { changeListener = callback; },
     onNavigationEnd(callback) { navigationEnd = callback; },
     setNavigationEnabled(enabled) { navigationEnabled = enabled; if (controls) controls.enabled = enabled; },
-    dispose() { controls?.dispose(); clear(); renderer.dispose(); renderer.forceContextLoss(); },
+    dispose() { controls?.dispose(); clear(); selectionHighlight?.dispose(); renderer.dispose(); renderer.forceContextLoss(); },
   };
 }
 
