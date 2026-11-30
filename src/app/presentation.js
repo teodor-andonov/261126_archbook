@@ -1,17 +1,10 @@
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { byId } from '../tools/project/project.js';
-import { defaultCamera, renderViewImage } from './scene.js';
+import { renderViewImage } from './scene.js';
+export { newView } from '../tools/project/views.js';
 
 const MM_TO_POINTS = 72 / 25.4;
 const dimensions = (page) => page.units === 'in' ? 25.4 : 1;
-
-export function newView(id, name, models) {
-  return {
-    schemaVersion: 1, type: 'view', id, name, models, camera: structuredClone(defaultCamera),
-    style: { background: '#f2f2f2', surface: '#b6b6b6', edge: '#444444', edges: true, opacity: 1 },
-    filters: [], annotations: [],
-  };
-}
 
 export function newPage(id, name) {
   return { schemaVersion: 1, type: 'page', id, name, width: 297, height: 210, units: 'mm', background: '#ffffff', elements: [] };
@@ -27,7 +20,8 @@ export function canvasBytes(canvas) {
 export async function currentView(project, runtime, view, width, height, strict = true) {
   if (!(width > 0 && height > 0 && width <= 8192 && height <= 8192)) throw new Error('Use image dimensions between 1 and 8192 pixels.');
   const records = [];
-  for (const id of view.models) {
+  const modelIds = view.models === 'all' ? project.models.map(({ descriptor }) => descriptor.id) : view.models;
+  for (const id of modelIds) {
     byId(project, 'model', id);
     if (strict && !await runtime.fresh(id)) throw new Error('Rebuild model ' + id + ' before rendering this view.');
     records.push(...runtime.states.get(id)?.records ?? []);

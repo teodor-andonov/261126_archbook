@@ -46,10 +46,14 @@ Use an installable static PWA and authorised project folders, rather than a perm
 
 Use the open PWA as the shared computation and rendering host. Agents edit project files and submit ordered JSON requests, read structured results and inspect artifacts. This removes the independently distributed Node/CLI runtime and its setup burden while preserving direct source access and shared operations. Computation now depends on an open authorised workspace; the request can wait while closed. The decision was implemented in commits [16755c3](https://github.com/teodor-andonov/261126_archbook/commit/16755c38d7dc886d780c956e0284bf3d4f1d879b) and [d3b1552](https://github.com/teodor-andonov/261126_archbook/commit/d3b155266a67cefdae42a043136c840ac96a688b) and confirmed as intended architecture. It remains a HOW decision that can be reconsidered if requirements change.
 
-## D012 — Authored autosave with conflict protection
+## D012 — Authored autosave with conflict protection (superseded by D014)
 
 Autosave edits to source, parameters, assignments, views and pages instead of a separate manual-save lifecycle. Preserve drafts on write failure or external conflict; disk changes do not silently overwrite unsaved work. This supports a continuously shared project folder.
 
 ## D013 — Dependency-aware Rebuild
 
 Rebuild resolves necessary upstream models by default; Build All runs dependency order. Do not require a separate Rebuild with Dependencies or Remesh command. This keeps the execution workflow simple while preserving separate computation/preview internally and explicit export.
+
+## D014 — Explicit Save and a project default View
+
+Save is an explicit editing-panel action. Drafts survive panel changes, failed writes and external conflicts. Rebuild and export read saved files. The Model Editor uses a saved View selected by project ID reference and keeps ordinary navigation and temporary visibility local. The Inspector exposes its View properties when no object is selected.

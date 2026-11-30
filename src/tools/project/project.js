@@ -1,5 +1,6 @@
 import { discoverProject } from './discover.js';
 import { copyTree, joinPath, listTree, parentPath, projectPath, writeJSON } from './files.js';
+import { defaultView, workingView } from './views.js';
 
 export async function openProject(files) {
   const discovery = await discoverProject(files);
@@ -18,8 +19,8 @@ export async function openProject(files) {
           typeof descriptor.name !== 'string' || descriptor.type !== type) {
         throw new Error('Invalid ' + type + ' descriptor.');
       }
-      if (type === 'view' && (!Array.isArray(descriptor.models) || !descriptor.camera || !descriptor.style)) {
-        throw new Error('A view requires model IDs, a camera and a style.');
+      if (type === 'view' && (!(descriptor.models === 'all' || Array.isArray(descriptor.models)) || !descriptor.camera || !descriptor.style)) {
+        throw new Error('A view requires a model scope, a camera and a style.');
       }
       if (type === 'page' && (!Array.isArray(descriptor.elements) || !(descriptor.width > 0 && descriptor.height > 0))) {
         throw new Error('A page requires positive dimensions and an element list.');
@@ -35,7 +36,7 @@ export async function openProject(files) {
       if (seen.has(descriptor.id)) discovery.diagnostics.push({ code: 'duplicate-' + type + '-id', path, id: descriptor.id });
       seen.add(descriptor.id);
       const references = type === 'view'
-        ? (descriptor.models ?? []).map((id) => ['model', id, discovery.models])
+        ? (Array.isArray(descriptor.models) ? descriptor.models : []).map((id) => ['model', id, discovery.models])
         : (descriptor.elements ?? []).filter((item) => item.type === 'view').map((item) => ['view', item.viewId, resources.view]);
       for (const [kind, id, targets] of references) {
         if (targets.filter((item) => item.descriptor.id === id).length !== 1) {
@@ -44,7 +45,30 @@ export async function openProject(files) {
       }
     }
   }
-  return { ...discovery, resources, tree, files };
+  const project = { ...discovery, resources, tree, files };
+  if (project.project.defaultViewId !== undefined && !defaultView(project)) {
+    project.diagnostics.push({ code: 'unresolved-default-view', path: 'project.json', id: project.project.defaultViewId });
+  }
+  return project;
+}
+
+export async function initializeWorkingView(project) {
+  if (project.project.defaultViewId !== undefined) return project;
+  const { files } = project;
+  const original = await files.readText('project.json');
+  const descriptor = JSON.parse(original.replace(/^\uFEFF/, ''));
+  if (descriptor.defaultViewId !== undefined) return openProject(files);
+  const view = workingView(descriptor.id);
+  const existing = project.resources.view.filter(({ descriptor }) => descriptor.id === view.id);
+  if (existing.length > 1) throw new Error('Working View ID is ambiguous.');
+  if (!existing.length) {
+    const occupied = new Set(project.tree.map(({ path }) => path.toLowerCase()));
+    let path = 'media/views/working.view.json';
+    for (let suffix = 2; occupied.has(path); suffix++) path = 'media/views/working-' + suffix + '.view.json';
+    await writeJSON(files, path, view);
+  }
+  await saveDraft(files, 'project.json', original, JSON.stringify({ ...descriptor, defaultViewId: view.id }, null, 2) + '\n');
+  return openProject(files);
 }
 
 export async function createProject(files, name, skillFiles) {
@@ -54,8 +78,11 @@ export async function createProject(files, name, skillFiles) {
     await files.mkdir(path);
   }
   for (const [path, content] of Object.entries(skillFiles)) await files.write(path, content);
+  const id = crypto.randomUUID();
+  const view = workingView(id);
+  await writeJSON(files, 'media/views/working.view.json', view);
   await writeJSON(files, 'project.json', {
-    schemaVersion: 1, id: crypto.randomUUID(), name: name.trim(), units: 'mm', upAxis: 'Z',
+    schemaVersion: 1, id, name: name.trim(), units: 'mm', upAxis: 'Z', defaultViewId: view.id,
   });
   return openProject(files);
 }
@@ -76,6 +103,11 @@ export async function transferProjectEntry(project, source, target, duplicate) {
   const entry = project.tree.find(({ path }) => path === source);
   if (!entry || project.tree.some(({ path }) => path === target || path.startsWith(target + '/'))) {
     throw new Error('The source is missing or the destination already exists.');
+  }
+  const startup = project.resources.view.find(({ descriptor }) => descriptor.id === project.project.defaultViewId);
+  if (!duplicate && startup && (startup.path === source || startup.path.startsWith(source + '/')) &&
+      !(target + startup.path.slice(source.length)).startsWith('media/views/')) {
+    throw new Error('Keep the default View inside media/views/.');
   }
   if (entry.kind === 'directory') {
     const nestedModels = project.models.filter(({ path }) => path.startsWith(source + '/'));

@@ -3,10 +3,11 @@ import './theme.css';
 import './style.css';
 import './docking/modular-studio-reference.css';
 import { createCommands, createContext } from '../core/commands.js';
-import { byId, createProject, newModel, openProject, saveDraft, sourcePath, transferProjectEntry } from '../tools/project/project.js';
+import { byId, createProject, initializeWorkingView, newModel, openProject, saveDraft, sourcePath, transferProjectEntry } from '../tools/project/project.js';
 import { writeJSON } from '../tools/project/files.js';
 import { requestQueue } from '../tools/project/request-queue.js';
-import { createAutosave } from './autosave.js';
+import { createDraftSaves } from './draft-saves.js';
+import { defaultView } from '../tools/project/views.js';
 import { commandIcon } from './command-icons.js';
 import { browserProjectFiles } from './browser-files.js';
 import { browserRuntime } from './browser-runtime.js';
@@ -47,7 +48,6 @@ let switching = false;
 const add = (id, name, execute, condition, glyph = commandIcon(id)) => commands.add(id, name, execute, condition, glyph);
 const jsonText = (value) => JSON.stringify(value, null, 2) + '\n';
 const parseJSON = (value) => JSON.parse(value.replace(/^\uFEFF/, ''));
-const affectsModels = ({ path }) => path === 'project.json' || path.startsWith('models/');
 
 function render() {
   if (updateScheduled) return;
@@ -86,25 +86,28 @@ const run = async (id, ...args) => {
   try { return await commands.run(id, ...args); }
   catch (error) { log(error?.message ?? error, 'error'); }
 };
-const retry = button('Retry autosave', () => run('autosave.retry'));
-retry.hidden = true;
-status.after(retry);
-const autosave = createAutosave({
+const saves = createDraftSaves({
   async saved(label, files) {
     try { await refresh(files); }
     catch (error) { log('Saved ' + label + '. Refresh failed: ' + error.message, 'error'); return; }
     log('Saved ' + label);
   },
-  failed(path, error) { log('Autosave ' + path + ': ' + error.message, 'error'); },
-  changed() { retry.hidden = !autosave.failures.length; render(); },
+  changed: render,
 });
 window.addEventListener('beforeunload', (event) => {
-  if (autosave.pending) { event.preventDefault(); event.returnValue = true; }
+  if (saves.entries().length) { event.preventDefault(); event.returnValue = true; }
 });
 const app = {
-  state, commands, run, render, log, autosave, pageDrafts: new Map(), viewDrafts: new Map(), assignments: new Map(),
-  save(entry, label, serialize = jsonText, delay) {
-    autosave.schedule(state.project.files, entry.path, entry, serialize, label, delay);
+  state, commands, run, render, log, saves, pageDrafts: new Map(), viewDrafts: new Map(),
+  assignments: new Map(), assignmentLoads: new Map(), textDrafts: new Map(), parameterDrafts: new Map(),
+  markDraft(entry, label, serialize = jsonText) {
+    saves.mark(state.project.files, entry, serialize, label);
+  },
+  commitDraft(entry) {
+    return saves.save(entry).catch((error) => log('Save ' + entry.path + ': ' + error.message, 'error'));
+  },
+  inspectedView() {
+    return state.selection?.viewId ?? (!state.selection && editingContext === 'viewer' ? state.viewerView : null);
   },
   records: () => [...(state.runtime?.states.values() ?? [])].flatMap(({ records }) => records),
 };
@@ -134,10 +137,16 @@ for (const [id, setup] of Object.entries(panelDefinitions)) {
 }
 add('panel.commands.popup', 'Open Commands Popup', () => showPopup());
 let focusedPanel;
+let editingContext;
 workspace = createWorkspace(outlet, panels, (stack) => {
   const panel = stack?.active;
   if (panel === focusedPanel) return;
   focusedPanel = panel;
+  if (panel && panel !== 'inspector') editingContext = panel;
+  if (panel === 'viewer' && state.selection && state.selection.type !== 'objects') {
+    context.update({ selection: null, isolated: false });
+  }
+  render();
   if (panel === 'page' && state.activePage &&
       selectedPage(state) !== state.activePage) {
     context.update({ selection: { type: 'page', pageId: state.activePage }, isolated: false });
@@ -160,9 +169,15 @@ document.addEventListener('keydown', (event) => {
     event.preventDefault();
     if (popup) closePopup(); else run('panel.commands.popup');
   }
-  if ((event.ctrlKey || event.metaKey) && event.code === 'KeyS' && event.target.closest?.('[data-panel="editor"]')) {
-    event.preventDefault();
-    if (autosave.pending) run('autosave.retry', ({ entry }) => entry === app.editor.file);
+  if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.code === 'KeyS' &&
+      !document.querySelector('dialog[open]')) {
+    const panel = event.target.closest?.('[data-panel]')?.dataset.panel ?? focusedPanel;
+    const save = panels[panel]?.querySelector(':scope > .toolbar > [data-panel-save]');
+    if (save) {
+      event.preventDefault();
+      event.target.closest?.('input, select, textarea')?.blur();
+      setTimeout(() => save.click(), 0);
+    }
   }
 });
 for (const [id, label, command, hint] of [
@@ -176,7 +191,7 @@ for (const [id, label, command, hint] of [
   actionPanel.append(action);
 }
 
-function ask(title, fields, action = 'Continue') {
+function ask(title, fields, action = 'Continue', alternate) {
   closePopup();
   return new Promise((resolve) => {
     const formDialog = document.createElement('dialog');
@@ -186,6 +201,7 @@ function ask(title, fields, action = 'Continue') {
     form.append(el('h2', '', title), ...fields.map(([name, control]) => field(name, control)));
     const controls = el('div', 'toolbar');
     controls.append(button('Cancel', () => formDialog.close('cancel')));
+    if (alternate) controls.append(button(alternate, () => formDialog.close('alternate')));
     const submit = el('button', 'primary', action);
     submit.type = 'submit';
     controls.append(submit);
@@ -193,7 +209,8 @@ function ask(title, fields, action = 'Continue') {
     formDialog.append(form);
     document.body.append(formDialog);
     formDialog.onclose = () => {
-      resolve(formDialog.returnValue === 'accept' ? fields.map(([, control]) => control.value) : undefined);
+      resolve(formDialog.returnValue === 'accept' ? fields.map(([, control]) => control.value)
+        : formDialog.returnValue === 'alternate' ? alternate : undefined);
       formDialog.remove();
     };
     form.onsubmit = (event) => { event.preventDefault(); formDialog.close('accept'); };
@@ -209,6 +226,36 @@ function chooseFolder() {
   });
 }
 
+const entryWithin = (path) => (entry) => entry.path === path || entry.path.startsWith(path + '/');
+
+async function confirmDrafts(action, predicate) {
+  const entries = saves.entries(predicate);
+  if (!entries.length) return true;
+  const paths = [...new Set(entries.map(({ path }) => path))];
+  const choice = await ask('Unsaved changes before ' + action + ' · ' + paths.join(', '), [], 'Save', 'Discard');
+  if (!choice) return false;
+  if (choice === 'Discard') {
+    for (const entry of entries) await saves.discard(entry);
+    return true;
+  }
+  for (const entry of entries) await saves.save(entry);
+  return saves.entries(predicate).length ? confirmDrafts(action, predicate) : true;
+}
+
+async function openForEditing(files) {
+  const project = await openProject(files);
+  if (project.project.defaultViewId !== undefined) return project;
+  const initialize = async () => initializeWorkingView(await openProject(files));
+  try {
+    return navigator.locks
+      ? await navigator.locks.request('archbook:initialize:' + project.project.id, initialize)
+      : await initializeWorkingView(project);
+  } catch (error) {
+    log('Working View initialization: ' + error.message, 'warning');
+    return openProject(files);
+  }
+}
+
 function clearDrafts() {
   app.editor.file = null;
   app.modelEditor.entry = null;
@@ -216,6 +263,9 @@ function clearDrafts() {
   app.pageDrafts.clear();
   app.viewDrafts.clear();
   app.assignments.clear();
+  app.assignmentLoads.clear();
+  app.textDrafts.clear();
+  app.parameterDrafts.clear();
 }
 
 function runProjectWork(execute, ownsLock = false) {
@@ -252,7 +302,7 @@ async function changeProject(project) {
     if (project) attach(project);
     else {
       clearDrafts();
-      context.update({ project: null, runtime: null, selection: null, activeView: null, activePage: null, activeModel: null });
+      context.update({ project: null, runtime: null, selection: null, activeView: null, activePage: null, activeModel: null, viewerView: null });
     }
   } finally {
     switching = false;
@@ -273,7 +323,7 @@ function attach(project) {
   });
   context.update({
     project, runtime, activeModel: project.models[0]?.descriptor.id, selection: null, hidden: new Set(),
-    isolated: false, activeView: null, activePage: null, viewerView: null, trusted: false,
+    isolated: false, activeView: null, activePage: null, viewerView: defaultView(project)?.id ?? null, trusted: false,
   });
   for (const diagnostic of project.diagnostics) log(JSON.stringify(diagnostic), 'warning');
   log('Opened ' + project.project.name + ' · ' + project.models.length + ' model packages');
@@ -325,42 +375,45 @@ async function refreshProject(files) {
   const movedTabs = new Set(project.tree.map(({ path }) => path));
   for (const [type, entries] of [['page', app.pageDrafts], ['view', app.viewDrafts]]) {
     for (const [id, entry] of entries) {
-      if (autosave.status(entry) !== 'Saved') continue;
-      const saved = project.resources[type].find(({ descriptor }) => descriptor.id === id);
+      const matches = project.resources[type].filter(({ descriptor }) => descriptor.id === id);
+      const saved = matches.length === 1 ? matches[0] : undefined;
+      if (saves.has(entry)) {
+        if (saved && saves.status(entry) !== 'Saving…') entry.path = saved.path;
+        continue;
+      }
       if (saved?.source !== entry.savedText || saved?.path !== entry.path) entries.delete(id);
     }
   }
-  for (const entry of [app.editor.file, app.modelEditor.entry, ...app.assignments.values()].filter(Boolean)) {
-    if (autosave.status(entry) !== 'Saved') continue;
-    if (!movedTabs.has(entry.path)) {
-      if (entry === app.editor.file) {
-        app.editor.file = null;
-        log('Open file moved or deleted: ' + entry.path, 'warning');
-      } else if (entry === app.modelEditor.entry) app.modelEditor.id = null;
-      else app.assignments.delete(entry.path);
-      continue;
+  for (const entries of [app.textDrafts, app.parameterDrafts, app.assignments]) {
+    for (const [path, entry] of entries) {
+      if (saves.has(entry)) continue;
+      const raw = movedTabs.has(path) ? await files.readText(path).catch(() => undefined) : undefined;
+      if (runtime !== state.runtime) return;
+      if (saves.has(entry) || raw === entry.savedText) continue;
+      entries.delete(path);
+      if (app.editor.file === entry) {
+        app.editor.file = raw === undefined ? null : { path, draft: raw, savedText: raw };
+        if (app.editor.file) entries.set(path, app.editor.file);
+        else log('Open file moved or deleted: ' + path, 'warning');
+      }
+      if (app.modelEditor.entry === entry) app.modelEditor.id = null;
     }
-    const raw = await files.readText(entry.path).catch(() => undefined);
-    if (runtime !== state.runtime) return;
-    if (raw === undefined || raw === entry.savedText || autosave.status(entry) !== 'Saved') continue;
-    if (app.editor.file === entry) app.editor.file = { path: entry.path, draft: raw, savedText: raw };
-    else if (app.modelEditor.entry === entry) app.modelEditor.id = null;
-    else if (app.assignments.get(entry.path) === entry) app.assignments.delete(entry.path);
   }
+  const availableView = (id) => project.resources.view.filter(({ descriptor }) => descriptor.id === id).length === 1 ? id : null;
   let selection = state.selection;
   if (selection?.type === 'objects') {
     const refs = selection.refs.filter(({ modelId }) => models.has(modelId));
     if (refs.length !== selection.refs.length) selection = refs.length ? { type: 'objects', refs } : null;
   } else if ((selection?.type === 'resource' && !movedTabs.has(selection.path)) ||
              (selection?.pageId && !valid('page', selection.pageId)) ||
-             (selection?.viewId && !valid('view', selection.viewId))) {
+             (selection?.viewId && !availableView(selection.viewId))) {
     selection = null;
   }
   context.update({
     project,
     activeModel: valid('model', state.activeModel) ?? project.models[0]?.descriptor.id,
-    activeView: valid('view', state.activeView), activePage: valid('page', state.activePage),
-    viewerView: valid('view', state.viewerView),
+    activeView: availableView(state.activeView), activePage: valid('page', state.activePage),
+    viewerView: availableView(state.viewerView) ?? defaultView(project)?.id ?? null,
     selection,
   });
   await runtime.refresh(project);
@@ -372,6 +425,20 @@ const ready = () => Boolean(state.project);
 const modelActive = () => ready() && Boolean(state.activeModel);
 const viewActive = () => ready() && Boolean(state.activeView);
 const pageActive = () => ready() && Boolean(state.activePage);
+
+add('draft.review', 'Review unsaved drafts', async () => {
+  const entries = saves.entries();
+  const choice = await ask('Review unsaved drafts', [['Draft', select(entries.map((entry, index) =>
+    [String(index), entry.path + (typeof entry.draft === 'string' ? ' (Text Editor)' : '')]))]], 'Review');
+  if (!choice) return;
+  const entry = entries[Number(choice[0])];
+  const text = el('textarea', 'json');
+  text.readOnly = true;
+  text.rows = 12;
+  text.cols = 60;
+  text.value = typeof entry.draft === 'string' ? entry.draft : jsonText(entry.draft);
+  await ask(entry.path, [['Draft contents', text]], 'Done');
+}, () => saves.entries().length > 0);
 const nonempty = (value) => {
   if (!value?.trim()) throw new Error('Enter a name.');
   return value.trim();
@@ -392,26 +459,25 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
 for (const [mode, label] of [['system', 'Use system theme'], ['light', 'Use light theme'], ['dark', 'Use dark theme']]) {
   add('theme.' + mode, label, () => setTheme(mode));
 }
-add('autosave.retry', 'Retry pending autosaves', (predicate) => autosave.flush(predicate), () => autosave.pending);
 add('project.open', 'Open project folder', async () => {
   const handle = await chooseFolder();
   if (!handle) return;
-  await autosave.flush();
-  await changeProject(await openProject(browserProjectFiles(handle)));
+  if (!await confirmDrafts('switching projects')) return;
+  await changeProject(await openForEditing(browserProjectFiles(handle)));
 });
 add('project.create', 'Create project folder', async () => {
   const handle = await chooseFolder();
   if (!handle) return;
   const result = await ask('Create project', [['Name', input(handle.name)]], 'Create');
   if (result) {
-    await autosave.flush();
+    if (!await confirmDrafts('switching projects')) return;
     await changeProject(await createProject(browserProjectFiles(handle), nonempty(result[0]), skillFiles));
   }
 });
 add('project.sample', 'Copy sample project to an empty folder', async () => {
   const handle = await chooseFolder();
   if (!handle) return;
-  await autosave.flush();
+  if (!await confirmDrafts('switching projects')) return;
   const files = browserProjectFiles(handle);
   if ((await files.list('.')).length) throw new Error('Choose an empty folder for the sample project.');
   const manifestResponse = await fetch(demoBase + 'manifest.json');
@@ -423,12 +489,13 @@ add('project.sample', 'Copy sample project to an empty folder', async () => {
     await files.write(path, await response.arrayBuffer());
   }
   for (const [path, content] of Object.entries(skillFiles)) await files.write(path, content);
-  await changeProject(await openProject(files));
+  await changeProject(await openForEditing(files));
 });
-add('project.refresh', 'Refresh project from disk', async () => { await autosave.flush(); await refresh(); }, ready);
+add('project.refresh', 'Refresh project from disk', () => refresh(), ready);
 add('project.agentSkill', 'Update Archbook agent skill', () => runProjectWork(async () => {
   const { files } = state.project;
-  await autosave.flush(({ path }) => path === 'AGENTS.md' || path === '.gitignore' || path.startsWith('.agents/skills/archbook/'));
+  if (!await confirmDrafts('updating agent guidance', ({ path }) =>
+    path === 'AGENTS.md' || path === '.gitignore' || path.startsWith('.agents/skills/archbook/'))) return;
   const customized = await updateProjectSkill(files, async (path, previous, content) => {
     if (previous !== undefined) return saveDraft(files, path, previous, content);
     try {
@@ -446,8 +513,7 @@ add('project.agentSkill', 'Update Archbook agent skill', () => runProjectWork(as
   log(customized.length ? 'Updated agent guidance. Review customized files: ' + customized.join(', ') : 'Updated Archbook agent skill');
 }), ready);
 add('project.close', 'Close project', async () => {
-  await autosave.flush();
-  await changeProject(null);
+  if (await confirmDrafts('closing the project')) await changeProject(null);
 }, ready);
 add('project.folder', 'Create a project folder', async () => {
   const result = await ask('Create folder', [['Project-relative path', input('documents/')]], 'Create');
@@ -461,10 +527,13 @@ for (const [id, duplicate] of [['move', false], ['duplicate', true]]) {
     if (!path) return;
     const result = await ask(duplicate ? 'Duplicate entry' : 'Move entry', [['Destination', input(path)]]);
     if (!result) return;
-    await autosave.flush(({ path: file }) => file === path || file.startsWith(path + '/'));
+    if (!duplicate && !await confirmDrafts('moving ' + path, entryWithin(path))) return;
     await transferProjectEntry(state.project, path, nonempty(result[0]), duplicate);
     if (!duplicate && (app.editor.file?.path === path || app.editor.file?.path.startsWith(path + '/'))) {
-      app.editor.file.path = nonempty(result[0]) + app.editor.file.path.slice(path.length);
+      const entry = app.editor.file;
+      app.textDrafts.delete(entry.path);
+      entry.path = nonempty(result[0]) + entry.path.slice(path.length);
+      app.textDrafts.set(entry.path, entry);
     }
     await refresh();
   }, ready);
@@ -472,10 +541,11 @@ for (const [id, duplicate] of [['move', false], ['duplicate', true]]) {
 add('project.delete', 'Delete project entry', async (path) => {
   if (!path) path = (await ask('Select an entry to delete', [['Source', select(state.project.tree.map(({ path }) => path))]], 'Select'))?.[0];
   if (!path || path === 'project.json') return;
-  if (app.editor.file?.path === path || app.editor.file?.path.startsWith(path + '/')) throw new Error('Close the source file before deleting this entry.');
-  await autosave.flush(({ path: file }) => file === path || file.startsWith(path + '/'));
+  const startup = state.project.resources.view.find(({ descriptor }) => descriptor.id === state.project.project.defaultViewId);
+  if (startup && entryWithin(path)(startup)) throw new Error('Choose another default View in project.json before deleting this entry.');
   const confirmed = await ask('Delete ' + path + '?', [], 'Delete');
   if (!confirmed) return;
+  if (!await confirmDrafts('deleting ' + path, entryWithin(path))) return;
   await state.project.files.remove(path);
   await refresh();
 }, ready);
@@ -491,7 +561,6 @@ add('model.new', 'Create model package', async () => {
 add('model.activate', 'Activate model', async (id) => {
   if (!id) id = (await ask('Activate model', [['Model', select(state.project.models.map(({ descriptor }) => [descriptor.id, descriptor.name]), state.activeModel)]], 'Activate'))?.[0];
   if (!id) return;
-  if (id !== state.activeModel) await autosave.flush(({ entry }) => entry === app.modelEditor.entry);
   context.update({ activeModel: id }); openPanel('model');
 }, modelActive);
 
@@ -504,7 +573,6 @@ async function rebuild(id, force = false, agent = false) {
       if (!answer || state.runtime !== build.runtime) return;
       context.update({ trusted: true });
     }
-    await autosave.flush(affectsModels);
     await refresh();
     if (build.cancelled) throw new Error('Build was cancelled.');
     build.started = true;
@@ -540,7 +608,6 @@ add('model.cancel', 'Cancel build', cancelBuild, () => Boolean(app.build?.starte
 async function runModelExport(id, format) {
   const { files } = state.project;
   const runtime = state.runtime;
-  await autosave.flush(affectsModels);
   await refresh(files);
   const result = await runtime.exportModel(id, format);
   await refresh(files);
@@ -552,7 +619,9 @@ add('model.export', 'Export active model', async (id = state.activeModel, format
   if (format) return runProjectWork(() => runModelExport(id, format));
 }, modelActive);
 add('model.reloadParameters', 'Reload model parameters', async () => {
-  if (!await discardDraft(app.modelEditor.entry, 'model parameters')) return;
+  const entry = app.modelEditor.entry;
+  if (!await confirmDrafts('reloading model parameters', (draft) => draft === entry)) return;
+  if (entry) app.parameterDrafts.delete(entry.path);
   app.modelEditor.id = null;
   log('Reloaded model parameters');
   render();
@@ -597,11 +666,8 @@ add('viewer.frame', 'Frame selection or model', () => app.viewport?.frame(), rea
 add('viewer.view', 'Activate a saved view', async (id) => {
   if (id === undefined) id = (await ask('Activate view', [['View', select(state.project.resources.view.map(({ descriptor }) => [descriptor.id, descriptor.name]))]], 'Activate'))?.[0];
   if (id === undefined) return;
-  if (id) {
-    const { path } = byId(state.project, 'view', id);
-    await autosave.flush((job) => job.path === path);
-  }
-  context.update({ viewerView: id, viewerViewRevision: (state.viewerViewRevision ?? 0) + 1,
+  if (id) byId(state.project, 'view', id);
+  context.update({ viewerView: id ?? defaultView(state.project)?.id ?? null, viewerViewRevision: (state.viewerViewRevision ?? 0) + 1,
     selection: null, hidden: new Set(), isolated: false });
   openPanel('viewer');
 }, ready);
@@ -611,7 +677,11 @@ add('object.assign', 'Edit object assignments', async (modelId, ids, field, valu
   const model = byId(project, 'model', modelId);
   const path = sourcePath(model, model.descriptor.assignments);
   if (!app.assignments.has(path)) {
-    const savedText = await project.files.readText(path);
+    if (!app.assignmentLoads.has(path)) app.assignmentLoads.set(path, project.files.readText(path));
+    const load = app.assignmentLoads.get(path);
+    const savedText = await load.finally(() => {
+      if (app.assignmentLoads.get(path) === load) app.assignmentLoads.delete(path);
+    });
     if (project.files !== state.project?.files) return;
     if (!app.assignments.has(path)) app.assignments.set(path, { path, savedText, draft: parseJSON(savedText) });
   }
@@ -621,12 +691,11 @@ add('object.assign', 'Edit object assignments', async (modelId, ids, field, valu
     if (value === undefined) delete entry[field]; else entry[field] = value;
     if (!Object.keys(entry).length) delete assignment.draft[id];
   }
-  app.save(assignment, 'assignments for ' + ids.length + ' objects');
+  app.markDraft(assignment, 'assignments for ' + ids.length + ' objects');
 }, ready);
 add('object.reloadAssignments', 'Reload object assignments', async () => {
-  for (const entry of app.assignments.values()) {
-    if (await discardDraft(entry, 'object assignments')) app.assignments.delete(entry.path);
-  }
+  if (!await confirmDrafts('reloading object assignments', (entry) => app.assignments.get(entry.path) === entry)) return;
+  app.assignments.clear();
   render();
 }, () => app.assignments.size > 0);
 
@@ -635,33 +704,32 @@ async function editorOpen(path) {
   if (!path) return;
   if (/\.(3dm|png|jpe?g|pdf|wasm|zip)$/i.test(path)) throw new Error('Choose a text source file.');
   if (app.editor.file?.path !== path) {
-    await autosave.flush(({ entry, path: file }) => entry === app.editor.file || file === path);
-    const savedText = await state.project.files.readText(path);
-    app.editor.file = { path, savedText, draft: savedText };
+    let entry = app.textDrafts.get(path);
+    if (!entry) {
+      const project = state.project;
+      const savedText = await project.files.readText(path);
+      if (project.files !== state.project?.files) return;
+      entry = { path, savedText, draft: savedText };
+      app.textDrafts.set(path, entry);
+    }
+    app.editor.file = entry;
   }
   openPanel('editor');
 }
 add('editor.open', 'Open source file', editorOpen, ready);
-async function discardDraft(entry, label) {
-  if (entry && autosave.status(entry) !== 'Saved') {
-    if (!await ask('Discard unsaved changes to ' + label + '?', [], 'Discard changes')) return false;
-    await autosave.discard(entry);
-  }
-  return true;
-}
 add('editor.reload', 'Reload active source file', async () => {
   const file = app.editor.file;
-  const savedText = await state.project.files.readText(file.path);
-  if (!await discardDraft(file, file.path)) return;
-  const latest = await state.project.files.readText(file.path).catch(() => savedText);
+  if (!await confirmDrafts('reloading ' + file.path, (entry) => entry === file)) return;
+  const latest = await state.project.files.readText(file.path);
   app.editor.file = { path: file.path, draft: latest, savedText: latest };
+  app.textDrafts.set(file.path, app.editor.file);
   log('Reloaded ' + file.path);
   openPanel('editor');
 }, () => Boolean(app.editor.file));
 add('editor.close', 'Close active source file', async () => {
   const file = app.editor.file;
-  try { await autosave.flush(({ entry }) => entry === file); }
-  catch { if (!await discardDraft(file, file.path)) return; }
+  if (!await confirmDrafts('closing ' + file.path, (entry) => entry === file)) return;
+  app.textDrafts.delete(file.path);
   app.editor.file = null;
   render();
 }, () => Boolean(app.editor.file));
@@ -682,16 +750,12 @@ for (const [type, factory, active, available] of [['view', newView, 'activeView'
     if (!id) id = (await ask('Open ' + type, [[text, select(state.project.resources[type].map(({ descriptor }) => [descriptor.id, descriptor.name]))]], 'Open'))?.[0];
     if (!id) return;
     byId(state.project, type, id);
-    if (state[active] && state[active] !== id) {
-      const old = resourceDraft(app, type, state[active]);
-      await autosave.flush(({ entry }) => entry === old);
-    }
     context.update({ [active]: id, selection: type === 'page' ? { type, pageId: id } : { type, viewId: id }, isolated: false });
     openPanel(type);
   }, ready);
   add(type + '.reload', 'Reload current ' + type + ' from disk', async (id = selectedResource(type)) => {
     const drafts = type === 'page' ? app.pageDrafts : app.viewDrafts;
-    if (!await discardDraft(drafts.get(id), type)) return;
+    if (!await confirmDrafts('reloading the ' + type.toLowerCase(), (entry) => entry === drafts.get(id))) return;
     drafts.delete(id);
     await refresh();
     log('Reloaded ' + type);
@@ -699,7 +763,6 @@ for (const [type, factory, active, available] of [['view', newView, 'activeView'
   }, () => Boolean(selectedResource(type)));
   add(type + '.duplicate', 'Duplicate current ' + type, async (id = state[active]) => {
     if (!id) return;
-    await autosave.flush(({ path }) => path === byId(state.project, type, id).path);
     const { descriptor } = byId(state.project, type, id);
     const copy = { ...descriptor, id: crypto.randomUUID(), name: descriptor.name + ' copy' };
     await writeJSON(state.project.files, folder + copy.id + '.' + type + '.json', copy);
@@ -707,12 +770,12 @@ for (const [type, factory, active, available] of [['view', newView, 'activeView'
   }, available);
 }
 function selectedResource(type) {
-  return type === 'page' ? selectedPage(state) ?? state.activePage : state.selection?.viewId ?? state.activeView;
+  return type === 'page' ? selectedPage(state) ?? state.activePage : app.inspectedView() ?? state.activeView;
 }
 
-function saveResource(type, id, delay) {
+function markResource(type, id) {
   const entry = resourceDraft(app, type, id);
-  app.save(entry, entry.draft.name, undefined, delay);
+  app.markDraft(entry, entry.draft.name);
 }
 
 add('selection.view', 'Select view or annotation', (viewId, annotationId) => {
@@ -722,14 +785,14 @@ add('selection.view', 'Select view or annotation', (viewId, annotationId) => {
     isolated: false,
   });
 }, ready);
-add('view.properties.edit', 'Edit view properties', (id, patch, delay) => {
+add('view.properties.edit', 'Edit view properties', (id, patch) => {
   if (!id || !patch) return;
   Object.assign(resourceDraft(app, 'view', id).draft, patch);
-  saveResource('view', id, delay);
+  markResource('view', id);
 }, ready);
 add('view.camera', 'Edit view camera', (id, camera) => {
   if (!id || !camera) return;
-  return commands.run('view.properties.edit', id, { camera }, 160);
+  return commands.run('view.properties.edit', id, { camera });
 }, viewActive);
 add('view.captureVisibility', 'Capture Model Editor visibility', (id = selectedResource('view')) => {
   if (!id) return;
@@ -744,7 +807,7 @@ add('view.annotation.add', 'Add view annotation', async (id = state.activeView, 
   const annotation = { id: crypto.randomUUID(), ...data };
   const view = resourceDraft(app, 'view', id).draft;
   (view.annotations ??= []).push(annotation);
-  saveResource('view', id);
+  markResource('view', id);
   await commands.run('selection.view', id, annotation.id);
 }, viewActive);
 add('view.annotation.edit', 'Edit view annotation', (id, key, patch) => {
@@ -752,13 +815,13 @@ add('view.annotation.edit', 'Edit view annotation', (id, key, patch) => {
   const annotation = resourceDraft(app, 'view', id).draft.annotations?.find((value, index) => annotationKey(value, index) === key);
   if (!annotation) return;
   Object.assign(annotation, patch);
-  saveResource('view', id);
+  markResource('view', id);
 }, ready);
 add('view.annotation.remove', 'Remove view annotation', (id = state.selection?.viewId, key = state.selection?.annotationId) => {
   if (!id || !key) return;
   const view = resourceDraft(app, 'view', id).draft;
   view.annotations = view.annotations?.filter((value, index) => annotationKey(value, index) !== key);
-  saveResource('view', id);
+  markResource('view', id);
   return commands.run('selection.view', id);
 }, () => Boolean(state.selection?.annotationId));
 add('page.properties.edit', 'Edit page properties', (id, patch) => {
@@ -775,7 +838,7 @@ add('page.properties.edit', 'Edit page properties', (id, patch) => {
     }
   }
   Object.assign(page, patch);
-  saveResource('page', id);
+  markResource('page', id);
 }, ready);
 add('page.element.add', 'Add page element', async (id = state.activePage, type) => {
   if (!type) type = (await ask('Add page element', [['Type', select(['text', 'view', 'image', 'shape', 'line'])]], 'Add'))?.[0];
@@ -785,7 +848,7 @@ add('page.element.add', 'Add page element', async (id = state.activePage, type) 
   if (type === 'view') element.viewId = state.project.resources.view[0]?.descriptor.id ?? '';
   if (type === 'image') element.path = state.project.tree.find(({ path }) => /\.(png|jpe?g)$/i.test(path))?.path ?? '';
   pageDraft(app, id).draft.elements.push(element);
-  saveResource('page', id);
+  markResource('page', id);
   await commands.run('selection.page', id, element.id);
 }, pageActive);
 add('page.element.edit', 'Edit page element', (pageId, elementId, patch) => {
@@ -793,7 +856,7 @@ add('page.element.edit', 'Edit page element', (pageId, elementId, patch) => {
   const element = pageElement(app, pageId, elementId);
   if (!element) return;
   Object.assign(element, patch);
-  saveResource('page', pageId);
+  markResource('page', pageId);
 }, ready);
 add('page.element.order', 'Reorder page element', (pageId, elementId, direction) => {
   if (!pageId || !elementId || ![-1, 1].includes(direction)) return;
@@ -802,34 +865,18 @@ add('page.element.order', 'Reorder page element', (pageId, elementId, direction)
   const target = index + direction;
   if (index < 0 || target < 0 || target >= items.length) return;
   [items[index], items[target]] = [items[target], items[index]];
-  saveResource('page', pageId);
+  markResource('page', pageId);
 }, ready);
 add('page.element.remove', 'Remove page element', (pageId, elementId) => {
   if (!pageId || !elementId) return;
   const page = pageDraft(app, pageId).draft;
   page.elements = page.elements.filter(({ id }) => id !== elementId);
-  saveResource('page', pageId);
+  markResource('page', pageId);
   return commands.run('selection.page', pageId);
 }, ready);
-async function flushArtwork(type, id) {
-  const { files } = state.project;
-  const { path } = byId(state.project, type, id);
-  await autosave.flush((job) => job.path === path || affectsModels(job));
-  await refresh(files);
-  if (type === 'page') {
-    const { descriptor } = byId(state.project, type, id);
-    const assets = new Set(descriptor.elements.flatMap((element) => {
-      if (element.type === 'view') return [byId(state.project, 'view', element.viewId).path];
-      if (element.type === 'image') return [element.path];
-      return [];
-    }));
-    await autosave.flush(({ path }) => assets.has(path));
-    await refresh(files);
-  }
-}
 async function runArtworkExport(type, id, options) {
   const runtime = state.runtime;
-  await flushArtwork(type, id);
+  await refresh();
   const project = state.project;
   const result = await exportArtwork(project, runtime, type, id, options);
   await refresh(project.files);

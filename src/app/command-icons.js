@@ -9,7 +9,7 @@ const glyphs = {
   'project.close': X, 'project.folder': FolderPlus, 'project.move': Move, 'project.duplicate': Copy, 'project.delete': Trash2,
   'project.agentSkill': FileText,
   'workspace.reset': RotateCcw, 'workspace.maximize': Maximize, 'panel.commands.popup': ListFilter,
-  'theme.system': Monitor, 'theme.light': Sun, 'theme.dark': Moon, 'autosave.retry': RefreshCw,
+  'theme.system': Monitor, 'theme.light': Sun, 'theme.dark': Moon,
   'model.new': SquarePlus, 'model.activate': SlidersHorizontal, 'model.rebuild': Play, 'model.buildAll': Layers3,
   'model.force': Zap, 'model.cancel': CircleStop, 'model.export': Download, 'model.reloadParameters': RotateCcw,
   'selection.set': Focus, 'selection.page': Focus, 'selection.view': Focus, 'selection.resource': Focus,

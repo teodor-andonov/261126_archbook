@@ -1,13 +1,10 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { defaultCamera } from '../tools/project/views.js';
 
 const colors = ['#829f93', '#c4795c', '#798ea2', '#a99a79', '#a78eae', '#789f9e'];
 export const objectKey = ({ modelId, id }) => JSON.stringify([modelId, id]);
 export const annotationKey = (annotation, index) => annotation.id ?? 'legacy:' + index;
-
-export const defaultCamera = {
-  projection: 'perspective', position: [360, -340, 260], target: [100, 75, 0], verticalSize: 220,
-};
 
 const vector = (value) => new THREE.Vector3(...value);
 function filterRecord(record, filter) {
@@ -33,11 +30,12 @@ function recordColor(record, index, view) {
   if (style.mode === 'white') return '#f4f5f1';
   if (style.mode === 'clay') return '#d6baaa';
   if (style.mode === 'random') return colors[index % colors.length];
+  if (style.mode === 'uniform') return style.surface ?? '#b6b6b6';
   return record.attributes?.color ?? style.surface ?? '#b6b6b6';
 }
 
 export function createScene(upAxis = 'Z', canvas) {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+  const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, preserveDrawingBuffer: true });
   renderer.setPixelRatio(1);
   const scene = new THREE.Scene();
   scene.add(new THREE.HemisphereLight('#ffffff', '#777777', 2.2));
@@ -131,8 +129,9 @@ export function createScene(upAxis = 'Z', canvas) {
       mesh.userData.record = record;
       objects.add(mesh);
       if (!part.lines?.length && style.edges !== false) {
+        const opacity = style.edgeOpacity ?? 0.72;
         const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geometry, 22),
-          new THREE.LineBasicMaterial({ color: style.edge ?? '#444444', transparent: true, opacity: 0.72 }));
+          new THREE.LineBasicMaterial({ color: style.edge ?? '#444444', transparent: opacity < 1, opacity }));
         objects.add(edges);
       }
     }
@@ -144,7 +143,9 @@ export function createScene(upAxis = 'Z', canvas) {
       bounds.union(geometry.boundingBox);
       const item = kind === 'points'
         ? new THREE.Points(geometry, new THREE.PointsMaterial({ color, size: 5, sizeAttenuation: false }))
-        : new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: style.edge ?? color }));
+        : new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({
+          color: style.edge ?? color, opacity: style.edgeOpacity ?? 1, transparent: style.edgeOpacity < 1,
+        }));
       item.userData.record = record;
       objects.add(item);
     }
@@ -154,7 +155,9 @@ export function createScene(upAxis = 'Z', canvas) {
   function setRecords(records, view = {}, interactive = {}) {
     clear();
     data = view;
-    scene.background = new THREE.Color(view.style?.background ?? '#f2f2f2');
+    const opacity = view.style?.backgroundOpacity;
+    renderer.setClearColor(view.style?.background ?? '#f2f2f2',
+      Number.isFinite(opacity) ? THREE.MathUtils.clamp(opacity, 0, 1) : 1);
     const wanted = Array.isArray(view.models) ? new Set(view.models) : null;
     const hidden = new Set([...(view.hidden ?? []), ...(interactive.hidden ?? [])].map((ref) => typeof ref === 'string' ? ref : objectKey(ref)));
     const selected = new Set((interactive.selection ?? []).map(objectKey));
@@ -285,9 +288,12 @@ export function createScene(upAxis = 'Z', canvas) {
           context.beginPath(); context.arc(x, y, 2.5, 0, Math.PI * 2); context.fill();
         }
         if (annotation.text) {
+          context.save();
+          context.globalAlpha = data.style?.backgroundOpacity ?? 1;
           context.strokeStyle = data.style?.background ?? '#f2f2f2';
           context.lineWidth = 4;
           context.strokeText(annotation.text, x + 7, y - 4);
+          context.restore();
           context.fillText(annotation.text, x + 7, y - 4);
         }
         if (annotationId === key) drawOutline(context, rectangle);

@@ -2,6 +2,7 @@ import { ArrowDown, ArrowUp, Copy, Download, FileDown, FileImage, Image, Plus, R
 import { button, el, iconButton, toolbar } from './dom.js';
 import { showMenu } from './context-menu.js';
 import { pageDraft } from './page-drafts.js';
+import { panelSave } from './panel-save.js';
 import { drawPageElement, pageArtwork } from './presentation.js';
 
 const elementTypes = [
@@ -36,7 +37,8 @@ export function buildPagePanel(panel, app) {
     { label: 'PNG', glyph: FileImage, action: () => run('page.export', state.activePage, 'png') },
     { label: 'PDF', glyph: FileDown, action: () => run('page.export', state.activePage, 'pdf') },
   ]));
-  panel.append(toolbar(create, add, duplicate, download, reload), preview);
+  const save = panelSave(app, () => app.pageDrafts.get(state.activePage));
+  panel.append(toolbar(save.button, create, add, duplicate, download, reload, save.status), preview);
   let generation = 0;
   let artwork = new Map();
   let artworkInputs;
@@ -160,5 +162,8 @@ export function buildPagePanel(panel, app) {
     if (element) pageElementMenu(canvas, app, page.id, element.id, { x: event.clientX, y: event.clientY });
   });
   new ResizeObserver(draw).observe(preview);
-  return refresh;
+  return () => {
+    save.update();
+    return refresh();
+  };
 }

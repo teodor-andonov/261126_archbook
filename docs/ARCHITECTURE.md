@@ -67,7 +67,7 @@ Archbook is a file-first, local-first architectural project environment. Modular
 
 ### Views, graphics and presentation
 
-- A View is a persistent, declarative representation of one or more models, distinct from the transient Model Editor viewport and from authoritative design geometry.
+- A View is a persistent, declarative representation of models. The Model Editor opens the project's default View and maintains transient navigation and visibility for exploration.
 - Saved views describe camera/projection, model references, visibility, filters, styling, analysis, highlights, legends, annotations and view-specific diagram geometry.
 - Views remain live against their designated models. An exported image is a snapshot deliverable, not the saved view definition. Support manually placed graphics and object-associated annotations without unnecessary copies of model geometry.
 - The Model Editor is model-focused (exploration and selection); the View Editor is presentation-focused. The View Editor can grow toward more general graphical authoring while retaining its model-linked capabilities.
@@ -135,7 +135,7 @@ project/
   outputs/
 ```
 
-- Root descriptor: schemaVersion, stable project ID, name, units and up axis. Nested model packages contain model.json; views and pages use .view.json and .page.json under their designated folders. Discover from filesystem and descriptors, not a duplicated central catalogue.
+- Root descriptor: schemaVersion, stable project ID, name, units, up axis and default View ID. Nested model packages contain model.json; views and pages use .view.json and .page.json under their designated folders. Discover from filesystem and descriptors, not a duplicated central catalogue.
 - Stable resource IDs survive moves and renames; duplicate resources obtain new IDs. Use IDs for semantic references and paths for file access/imports. Report duplicate identities, invalid descriptors and unresolved references.
 - Authored sources, generated outputs and disposable support files have separate roles. No browser database for authoritative data; layout/theme preferences and offline app assets may use browser storage. No required persistent computed-model cache.
 - Project access uses a user-selected permission-granted folder through an adapter. Keep paths project-relative; external resources require an explicit supported resolution mechanism. Git is optional.
@@ -179,7 +179,7 @@ project/
 - Current docking uses split/stack layout with drag reordering, resize, group actions and maximise/restore. The Commands popup is searchable and dismissed by outside click/Escape; Open commands dock/focus panels. The original general popup-per-panel proposal was revised during the prototype. A requested popup-to-dock workflow is not implemented and is left as a design question, not silently declared delivered.
 - Model Editor explores geometry; View Editor authors views/graphics; Page Editor composes sheets. Inspector holds selected-object, view/annotation and page/element properties. Text Editor edits one file at a time.
 - Keep minimal neutral styling centralised in `src/app/theme.css`, consistent icons and focus/selection outlines. Active tabs use background distinction; light/dark/system themes and layout are disposable UI preferences.
-- Autosave authored changes with draft protection, write retry and conflict detection. External updates trigger resource refresh; retain unsaved drafts instead of overwriting them.
+- Editing panels have a toolbar with Save first. Authored changes stay in a draft until Save, with write retry and conflict detection. Refresh, rebuild and export use saved files and preserve pending drafts.
 - Current disk monitor checks paths, sizes and modification times about every two seconds and on focus/visibility. Background throttling or equal-size/equal-mtime edits can delay detection; computation/export checks source content.
 
 ### Agent interaction and execution

@@ -18,7 +18,7 @@ export function projectSkillFiles() {
     ].join('\n') + '\n',
     [contractsPath]: [
       '# Project contracts', '',
-      'project.json declares schemaVersion, id, name, units and upAxis. Model packages under models/ contain model.json with a stable id, name, engine, entry or file, and optional parameters, assignments, controls, editable fields and named inputs.',
+      'project.json declares schemaVersion, id, name, units, upAxis and defaultViewId (a stable View ID). Model packages under models/ contain model.json with a stable id, name, engine, entry or file, and optional parameters, assignments, controls, editable fields and named inputs.',
       'A JavaScript model exports build({ cad, parameters, assignments, inputs }) and returns records with stable IDs, optional shape, typed attributes, relationships and source provenance. A relative module import includes its .js extension. Inputs provide public records and exact STEP-derived geometry keyed by source object ID.',
       'A Rhino descriptor may declare companions, a map of Rhino object GUIDs to relative STEP files. STEP geometry must use compatible project coordinates. Set inputGeometry by input slot to restrict which native objects are imported downstream.',
       'Saved .view.json files under media/views/ declare model IDs, camera, style, filters, analysis and annotations. Give new annotations stable IDs and use project-space coordinates for positions and endpoints. Older annotations without IDs are supported. .page.json files under media/pages/ hold units, dimensions and positioned text, image, shape and view-reference elements.',

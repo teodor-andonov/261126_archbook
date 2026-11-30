@@ -3,6 +3,7 @@ import { el, field, group, iconButton, input, jsonInput, select, toolbar } from 
 import { showMenu } from './context-menu.js';
 import { resourceDraft } from './page-drafts.js';
 import { annotationKey, createScene } from './scene.js';
+import { panelSave } from './panel-save.js';
 
 const tools = [
   ['select', 'Select annotation', MousePointer2], ['label', 'Label', Type], ['point', 'Point', CircleDot],
@@ -33,7 +34,8 @@ export function buildViewPanel(panel, app) {
       run('view.camera', view.id, { ...camera, position: camera.target.map((value, i) => value + offset[i]), up });
     },
   }))));
-  panel.append(toolbar(create, duplicate, activate, download, orientation, ...toolButtons.map(([, button]) => button), hint), frame, empty);
+  const save = panelSave(app, () => app.viewDrafts.get(state.activeView));
+  panel.append(toolbar(save.button, create, duplicate, activate, download, orientation, ...toolButtons.map(([, button]) => button), hint, save.status), frame, empty);
   let stage;
   let axis;
   let tool = 'select';
@@ -133,6 +135,7 @@ export function buildViewPanel(panel, app) {
 
   return () => {
     const view = current();
+    save.update();
     create.disabled = !state.project;
     frame.hidden = !view;
     empty.hidden = Boolean(view);
@@ -191,14 +194,21 @@ export function viewProperties(panel, app) {
       };
       controls.push(() => { if (document.activeElement !== control && control.validity.valid) update(); });
       update();
-      control.oninput = () => control.setCustomValidity('');
+      control.oninput = () => {
+        control.setCustomValidity('');
+        if (!json && ['text', 'number', 'color'].includes(control.type) && control.validity.valid &&
+            (control.type !== 'number' || Number.isFinite(control.valueAsNumber))) {
+          const value = control.type === 'number' ? control.valueAsNumber : control.value;
+          if (value !== read()) write(value);
+        }
+      };
       control.onchange = () => {
         control.setCustomValidity('');
         try {
           const value = json ? JSON.parse(control.value) : checkbox ? control.checked :
             control.type === 'number' ? control.valueAsNumber : control.value;
           if (control.type === 'number' && (!Number.isFinite(value) || !control.checkValidity())) return update();
-          write(value);
+          if (json || value !== read()) write(value);
         } catch (error) { control.setCustomValidity(error.message); control.reportValidity(); }
       };
       return field(label, control);
@@ -239,9 +249,12 @@ export function viewProperties(panel, app) {
     } else {
       rendered = group('View', edit('Name', 'name'), bind('Projection', select(['perspective', 'orthographic']),
         () => view.camera.projection, (projection) => update({ camera: { ...view.camera, projection } })));
-      const references = group('Models', ...models.map(([modelId, label]) =>
-        bind(label, input('', 'checkbox'), () => view.models.includes(modelId), (checked) => {
-          const ids = view.models.filter((value) => value !== modelId);
+      const scope = bind('Model scope', select([['all', 'All models'], ['selected', 'Selected models']]),
+        () => view.models === 'all' ? 'all' : 'selected',
+        (mode) => update({ models: mode === 'all' ? 'all' : models.map(([modelId]) => modelId) }));
+      const references = group('Models', scope, ...models.map(([modelId, label]) =>
+        bind(label, input('', 'checkbox'), () => view.models === 'all' || view.models.includes(modelId), (checked) => {
+          const ids = (view.models === 'all' ? models.map(([value]) => value) : view.models).filter((value) => value !== modelId);
           if (checked) ids.push(modelId);
           update({ models: ids });
         })));
@@ -250,13 +263,20 @@ export function viewProperties(panel, app) {
         bind(label, control, () => view.style[property] ?? fallback, (value) => update({ style: { ...view.style, [property]: value } }));
       for (const [key, label, fallback] of [['background', 'Background', '#f2f2f2'], ['surface', 'Surfaces', '#b6b6b6'], ['edge', 'Edges', '#404040']]) {
         appearance.append(style(label, key, input('', 'color'), fallback));
+        if (key === 'background') {
+          const opacity = input('', 'number');
+          opacity.min = 0;
+          opacity.max = 1;
+          opacity.step = 'any';
+          appearance.append(style('Background opacity', 'backgroundOpacity', opacity, 1));
+        }
       }
       const opacity = input('', 'number');
       opacity.min = 0;
       opacity.max = 1;
       opacity.step = 'any';
-      appearance.append(style('Mode', 'mode', select(['material', 'white', 'clay', 'random']), 'material'),
-        style('Opacity', 'opacity', opacity, 1), style('Show edges', 'edges', input('', 'checkbox'), true));
+      appearance.append(style('Mode', 'mode', select(['material', ['uniform', 'Uniform'], 'white', 'clay', 'random']), 'material'),
+        style('Surface opacity', 'opacity', opacity, 1), style('Show edges', 'edges', input('', 'checkbox'), true));
       const details = group('Visibility and analysis',
         toolbar(iconButton(EyeOff, 'Capture Model Editor visibility', () => run('view.captureVisibility', id))),
         edit('Hidden objects', 'hidden', jsonInput([]), []), edit('Filters', 'filters', jsonInput([]), []),

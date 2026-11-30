@@ -32,14 +32,16 @@ export function pageProperties(panel, app) {
       };
       controls.push(() => { if (document.activeElement !== control) syncControl(); });
       syncControl();
-      control.onchange = () => {
+      const apply = (resetInvalid) => {
         const next = type === 'checkbox' ? control.checked : type === 'number' ? control.valueAsNumber : control.value;
         if (type === 'number' && (!Number.isFinite(next) || (['width', 'height', 'size'].includes(key) && next <= 0))) {
-          syncControl();
+          if (resetInvalid) syncControl();
           return;
         }
-        update({ [key]: next });
+        if (next !== value[key]) update({ [key]: next });
       };
+      control.onchange = () => apply(true);
+      if (!choices && type !== 'checkbox') control.oninput = () => apply(false);
       return field(label, control);
     };
     const actions = item && toolbar(iconButton(Ellipsis, 'Element actions', (event) => pageElementMenu(event.currentTarget, app, pageId, elementId)));

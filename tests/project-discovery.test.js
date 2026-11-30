@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { nodeProjectFiles } from '../scripts/support/node-project-files.js';
 import { discoverProject } from '../src/tools/project/discover.js';
+import { createProject, initializeWorkingView, openProject } from '../src/tools/project/project.js';
+import { defaultView } from '../src/tools/project/views.js';
 
 async function openFixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'archbook-discovery-'));
@@ -50,4 +52,35 @@ test('a folder without a root descriptor is rejected', async (t) => {
   assert.equal(result.project, null);
   assert.deepEqual(result.models, []);
   assert.equal(result.diagnostics[0].code, 'missing-project');
+});
+
+test('new projects start with a transparent Working View for current and future models', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'archbook-create-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const project = await createProject(nodeProjectFiles(root), 'New Project', {});
+  const view = defaultView(project);
+  assert.equal(view.id, project.project.defaultViewId);
+  assert.equal(view.models, 'all');
+  assert.deepEqual([view.style.backgroundOpacity, view.style.mode, view.style.surface, view.style.edge], [0, 'uniform', '#808080', '#000000']);
+});
+
+test('legacy initialization recovers from a failed descriptor write and follows the View ID after a move', async (t) => {
+  const root = await openFixture(t);
+  const files = nodeProjectFiles(root);
+  const original = await openProject(files);
+  const writing = files.write;
+  files.write = async (path, content) => {
+    if (path === 'project.json') throw new Error('Write interrupted');
+    return writing(path, content);
+  };
+  await assert.rejects(initializeWorkingView(original), /Write interrupted/);
+  files.write = writing;
+  const partial = await openProject(files);
+  assert.equal(partial.resources.view.length, 1);
+  const id = partial.resources.view[0].descriptor.id;
+  const initialized = await initializeWorkingView(partial);
+  assert.equal(initialized.resources.view.length, 1);
+  assert.equal(initialized.project.defaultViewId, id);
+  await rename(join(root, 'media/views/working.view.json'), join(root, 'media/views/moved.view.json'));
+  assert.equal(defaultView(await openProject(files)).id, id);
 });

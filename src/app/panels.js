@@ -15,7 +15,9 @@ import { buildPagePanel } from './page-panel.js';
 import { pageProperties } from './page-properties.js';
 import { selectedObjects, selectedPage } from './selection.js';
 import { showMenu } from './context-menu.js';
-import { createScene, defaultCamera, objectKey } from './scene.js';
+import { createScene, objectKey } from './scene.js';
+import { defaultCamera, workingView } from '../tools/project/views.js';
+import { panelSave } from './panel-save.js';
 
 function message(panel, text) {
   panel.replaceChildren(el('p', 'empty', text));
@@ -152,16 +154,34 @@ function objectsPanel(panel, app) {
   return update;
 }
 
-function inspector(panel, app) {
+function inspector(root, app) {
+  const panel = el('div', 'inspector-content');
+  const save = panelSave(app, () => {
+    const { state } = app;
+    if (!state.project) return;
+    const viewId = app.inspectedView();
+    if (viewId) return app.viewDrafts.get(viewId);
+    const pageId = selectedPage(state);
+    if (pageId) return app.pageDrafts.get(pageId);
+    const selection = selectedObjects(state);
+    const modelId = selection[0]?.modelId;
+    if (!modelId || selection.some((ref) => ref.modelId !== modelId)) return;
+    const model = state.project.models.find(({ descriptor }) => descriptor.id === modelId);
+    if (model?.descriptor.assignments) return app.assignments.get(sourcePath(model, model.descriptor.assignments));
+  });
+  root.append(toolbar(save.button, save.status), panel);
   const inspectPage = pageProperties(panel, app);
   const inspectView = viewProperties(panel, app);
   let inspectedObjects;
+  let syncAssignments = [];
   return () => {
     const { state, records, run } = app;
+    save.update();
     const pageId = selectedPage(state);
-    if (state.selection?.viewId && state.project) {
+    const viewId = app.inspectedView();
+    if (viewId && state.project && state.project.resources.view.some(({ descriptor }) => descriptor.id === viewId)) {
       inspectedObjects = undefined;
-      inspectView(state.selection.viewId, state.selection.annotationId);
+      inspectView(viewId, state.selection?.annotationId);
       return;
     }
     if (pageId && state.project) {
@@ -181,8 +201,12 @@ function inspector(panel, app) {
     const chosen = selectedObjects(state).map((ref) => records().find((r) => objectKey(r) === objectKey(ref))).filter(Boolean);
     if (!chosen.length) { inspectedObjects = undefined; message(panel, 'Select an object, file, view, or page element.'); return; }
     if (inspectedObjects?.selection === state.selection && chosen.length === inspectedObjects.records.length &&
-        chosen.every((record, index) => record === inspectedObjects.records[index])) return;
+        chosen.every((record, index) => record === inspectedObjects.records[index])) {
+      for (const sync of syncAssignments) sync();
+      return;
+    }
     inspectedObjects = { selection: state.selection, records: chosen };
+    syncAssignments = [];
     const properties = chosen.length === 1 ? Object.entries(chosen[0].attributes) : Object.entries(chosen[0].attributes)
       .filter(([name, value]) => chosen.every((record) => JSON.stringify(record.attributes[name]) === JSON.stringify(value)));
     const table = el('dl', 'properties');
@@ -209,11 +233,15 @@ function inspector(panel, app) {
       const initial = () => app.assignments.get(path)?.draft[ids[0]]?.[editable.id] ?? chosen[0].attributes[editable.id];
       const control = editable.type === 'enum' ? select(editable.options, initial())
         : input(initial() ?? '', editable.type === 'number' ? 'number' : 'text');
+      syncAssignments.push(() => { if (document.activeElement !== control) control.value = initial() ?? ''; });
       if (editable.type === 'number') control.step = 'any';
+      const apply = () => run('object.assign', descriptor.id, ids, editable.id,
+        editable.type === 'number' ? control.valueAsNumber : control.value);
       control.onchange = () => {
         if (editable.type === 'number' && !Number.isFinite(control.valueAsNumber)) { control.value = initial() ?? ''; return; }
-        run('object.assign', descriptor.id, ids, editable.id, editable.type === 'number' ? control.valueAsNumber : control.value);
+        apply();
       };
+      if (editable.type !== 'enum') control.oninput = () => { if (control.validity.valid && control.value !== '') apply(); };
       assignments.append(toolbar(field(editable.label ?? editable.id, control), button('Clear', () => {
         run('object.assign', descriptor.id, ids, editable.id, undefined);
         control.value = chosen[0].attributes[editable.id] ?? '';
@@ -225,11 +253,11 @@ function inspector(panel, app) {
 
 function viewer(panel, app) {
   const { state, run, records } = app;
-  const frame = el('div', 'viewer-frame');
+  const frame = el('div', 'viewer-frame model-canvas');
   const overlay = el('canvas', 'viewer-overlay');
   const banner = el('div', 'viewer-caption');
   const summary = el('span', 'muted');
-  const views = select([['', 'Working view']], '');
+  const views = select([]);
   views.onchange = () => run('viewer.view', views.value || null);
   views.setAttribute('aria-label', 'Saved view');
   panel.append(toolbar(iconButton(Focus, 'Frame selection or model', () => run('viewer.frame')),
@@ -238,13 +266,21 @@ function viewer(panel, app) {
   let axis;
   let active;
   let activeRevision;
+  let cameraSignature;
+  let displaySignature;
+  let displayedRecords;
+  let viewOptions;
   let loadedProject;
   let start;
+  const fallback = workingView('fallback');
   function overlayNow() {
     if (!stage || !overlay.width) return;
     const ctx = overlay.getContext('2d');
     ctx.clearRect(0, 0, overlay.width, overlay.height);
-    stage.overlay(ctx, { selection: selectedObjects(state) });
+    stage.overlay(ctx, {
+      selection: selectedObjects(state),
+      annotationId: state.selection?.viewId === state.viewerView ? state.selection?.annotationId : undefined,
+    });
   }
   function resize() {
     if (!stage || !frame.clientWidth || !frame.clientHeight) return;
@@ -259,12 +295,17 @@ function viewer(panel, app) {
     stage?.dispose();
     stage = createScene(up);
     axis = up;
+    cameraSignature = undefined;
+    displaySignature = undefined;
     stage.connectControls();
     frame.replaceChildren(stage.canvas, overlay, banner);
     stage.canvas.onpointerdown = (event) => { start = [event.clientX, event.clientY]; };
     stage.canvas.onpointerup = (event) => {
       if (event.button || !start || Math.hypot(event.clientX - start[0], event.clientY - start[1]) > 5) return;
-      run('selection.set', stage.pick(event), event.ctrlKey || event.metaKey || event.shiftKey);
+      const append = event.ctrlKey || event.metaKey || event.shiftKey;
+      const annotationId = !append && state.viewerView && stage.pickAnnotation(event);
+      if (annotationId) run('selection.view', state.viewerView, annotationId);
+      else run('selection.set', stage.pick(event), append);
     };
     app.viewport = {
       snapshot: () => stage.snapshot(),
@@ -282,14 +323,29 @@ function viewer(panel, app) {
     const available = state.project?.resources.view ?? [];
     const all = records();
     const saved = available.find(({ descriptor }) => descriptor.id === state.viewerView)?.descriptor;
-    if (active !== saved?.id || activeRevision !== state.viewerViewRevision || loadedProject !== state.project?.project.id) {
-      active = saved?.id; loadedProject = state.project?.project.id;
+    const camera = saved?.camera ?? defaultCamera;
+    const signature = JSON.stringify(camera);
+    if (active !== saved?.id || activeRevision !== state.viewerViewRevision || loadedProject !== state.project?.files || cameraSignature !== signature) {
+      active = saved?.id; loadedProject = state.project?.files; cameraSignature = signature;
       activeRevision = state.viewerViewRevision;
-      stage.setCamera(saved?.camera ?? defaultCamera); stage.onChange(overlayNow);
+      stage.setCamera(camera); stage.onChange(overlayNow);
     }
-    views.replaceChildren(new Option('Working view', ''), ...available.map(({ descriptor }) => new Option(descriptor.name, descriptor.id)));
+    const options = available.map(({ descriptor }) => [descriptor.name, descriptor.id]);
+    if (!saved) options.unshift(['Working View', '']);
+    const nextOptions = JSON.stringify(options);
+    if (nextOptions !== viewOptions) {
+      views.replaceChildren(...options.map(([name, id]) => new Option(name, id)));
+      viewOptions = nextOptions;
+    }
     views.value = saved?.id ?? '';
-    stage.setRecords(all, saved ?? {}, { ...state, selection: selectedObjects(state) });
+    const selection = selectedObjects(state);
+    const display = JSON.stringify([saved, [...state.hidden], state.isolated, state.isolated && selection]);
+    if (displaySignature !== display || displayedRecords.length !== all.length ||
+        displayedRecords.some((record, index) => record !== all[index])) {
+      stage.setRecords(all, saved ?? fallback, { hidden: state.hidden, isolated: state.isolated, selection });
+      displaySignature = display;
+      displayedRecords = all;
+    }
     summary.textContent = all.length ? all.length + ' objects' : '';
     const stale = [...(state.runtime?.states ?? [])].filter(([, model]) => model.records.length && model.status !== 'ready');
     banner.textContent = !state.project ? 'Open a project or load the sample from Commands.' : !all.length
@@ -314,11 +370,14 @@ function editor(panel, app) {
   const open = iconButton(FolderOpen, 'Open file', () => app.run('editor.open'));
   const reload = iconButton(RefreshCw, 'Reload source file', () => app.run('editor.reload'));
   const close = iconButton(X, 'Close source file', () => app.run('editor.close'));
-  panel.append(toolbar(open, reload, close), host, status);
+  const save = panelSave(app, () => local.file);
+  panel.append(toolbar(save.button, open, reload, close), host, status);
   let active;
   let view;
+  let syncing = false;
   return () => {
     const file = local.file;
+    save.update();
     open.disabled = !app.state.project;
     reload.disabled = close.disabled = !file;
     if (active !== file) {
@@ -339,9 +398,9 @@ function editor(panel, app) {
         };
         view = new EditorView({ parent: host, doc: file.draft, extensions: [
           basicSetup, codeColors, language, EditorView.updateListener.of((change) => {
-            if (!change.docChanged) return;
+            if (!change.docChanged || syncing) return;
             file.draft = change.state.doc.toString();
-            app.save(file, file.path, serialize, 400);
+            app.markDraft(file, file.path, serialize);
           }),
         ] });
         if (selection) view.dispatch({ selection: {
@@ -351,7 +410,12 @@ function editor(panel, app) {
         if (focused) view.focus();
       }
     }
-    const text = file ? file.path + ' · ' + app.autosave.status(file) : '';
+    if (view && file.draft !== view.state.doc.toString()) {
+      syncing = true;
+      try { view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: file.draft } }); }
+      finally { syncing = false; }
+    }
+    const text = file ? file.path + ' · ' + app.saves.status(file) : '';
     if (status.textContent !== text) status.textContent = text;
   };
 }
@@ -359,7 +423,8 @@ function editor(panel, app) {
 function modelControls(panel, app) {
   const { run, state } = app;
   const local = app.modelEditor = { id: null, entry: null, tolerance: 0.5, scope: null };
-  const actions = toolbar();
+  const save = panelSave(app, () => local.id === state.activeModel ? local.entry : null);
+  const actions = toolbar(save.button);
   const controls = el('div');
   const rebuild = iconButton(Play, 'Rebuild', () => run('model.rebuild', state.activeModel));
   const buildAll = iconButton(Layers3, 'Build All', () => run('model.buildAll'));
@@ -369,7 +434,7 @@ function modelControls(panel, app) {
     { label: 'Export 3DM', glyph: Download, action: () => run('model.export', state.activeModel, '3dm') },
   ]));
   const reload = iconButton(RotateCcw, 'Reload parameters', () => run('model.reloadParameters'));
-  actions.append(rebuild, buildAll, cancel, download, reload);
+  actions.append(rebuild, buildAll, cancel, download, reload, save.status);
   panel.append(actions, controls);
   const status = el('p', 'muted');
   const error = el('p', 'error');
@@ -379,21 +444,28 @@ function modelControls(panel, app) {
     const ticket = ++generation;
     const project = state.project;
     const id = state.activeModel;
-    actions.hidden = !id;
+    save.update();
+    for (const action of [rebuild, buildAll, cancel, download, reload]) action.hidden = !id;
     if (!id) { rendered = undefined; message(controls, 'Open a project with model packages, or create one.'); return; }
     const model = byId(project, 'model', id);
     const { descriptor } = model;
     const path = descriptor.parameters && sourcePath(model, descriptor.parameters);
     if (local.id !== id || local.entry?.path !== (path || undefined)) {
-      const raw = path ? await project.files.readText(path) : undefined;
+      let entry = path ? app.parameterDrafts.get(path) : null;
+      const raw = path && !entry ? await project.files.readText(path) : undefined;
       if (ticket !== generation || state.project?.files !== project.files || state.activeModel !== id) return;
       if (local.id !== id && rendered?.id !== id) local.scope = null;
       local.id = id;
-      local.entry = raw === undefined ? null : { path, savedText: raw, draft: JSON.parse(raw.replace(/^\uFEFF/, '')) };
+      if (!entry && raw !== undefined) {
+        entry = { path, savedText: raw, draft: JSON.parse(raw.replace(/^\uFEFF/, '')) };
+        app.parameterDrafts.set(path, entry);
+      }
+      local.entry = entry ?? null;
+      save.update();
       rendered = undefined;
     }
     const signature = JSON.stringify([descriptor, project.models.map(({ descriptor }) => [descriptor.id, descriptor.name])]);
-    if (rendered?.signature !== signature) {
+    if (rendered?.signature !== signature || rendered?.parameters !== local.entry?.draft) {
       const kind = select(project.models.map(({ descriptor }) => [descriptor.id, descriptor.name]), id);
       kind.onchange = async () => { await run('model.activate', kind.value); kind.value = state.activeModel; };
       controls.replaceChildren(group('Model', field('Active model', kind), status));
@@ -408,11 +480,18 @@ function modelControls(panel, app) {
           if (definition.min !== undefined) control.min = definition.min;
           if (definition.max !== undefined) control.max = definition.max;
           if (number) control.step = definition.type === 'integer' ? '1' : 'any';
-          control.onchange = () => {
-            if (number && (!control.checkValidity() || !Number.isFinite(control.valueAsNumber))) { control.value = entry.draft[definition.id]; return; }
-            entry.draft[definition.id] = number ? control.valueAsNumber : definition.type === 'boolean' ? control.checked : control.value;
-            app.save(entry, 'parameters for ' + descriptor.name);
+          const apply = (resetInvalid) => {
+            if (number && (!control.validity.valid || !Number.isFinite(control.valueAsNumber))) {
+              if (resetInvalid) control.value = entry.draft[definition.id];
+              return;
+            }
+            const value = number ? control.valueAsNumber : definition.type === 'boolean' ? control.checked : control.value;
+            if (value === entry.draft[definition.id]) return;
+            entry.draft[definition.id] = value;
+            app.markDraft(entry, 'parameters for ' + descriptor.name);
           };
+          control.onchange = () => apply(true);
+          if (!['boolean', 'enum'].includes(definition.type)) control.oninput = () => apply(false);
           parameters.append(field((definition.label ?? definition.id) + (definition.units ? ' / ' + definition.units : ''), control));
         }
         controls.append(parameters);
@@ -426,7 +505,7 @@ function modelControls(panel, app) {
         evaluation.insertBefore(field('Build scope', scope), evaluation.lastChild);
       }
       controls.append(evaluation, error);
-      rendered = { id, signature };
+      rendered = { id, signature, parameters: local.entry?.draft };
     }
     const results = state.runtime.states;
     const current = results.get(id);
@@ -453,7 +532,7 @@ export function commandsPanel(panel, app, entries = () => app.commands.list()) {
   search.placeholder = 'Search commands';
   search.setAttribute('aria-label', 'Search commands');
   const list = el('div', 'command-list');
-  panel.append(search, list);
+  panel.append(toolbar(search), list);
   let signature;
   const update = () => {
     const text = search.value.toLowerCase();
