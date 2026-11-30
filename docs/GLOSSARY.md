@@ -1,6 +1,6 @@
 # Glossary
 
-Canonical project vocabulary. Definitions are concise and independent of implementation details.
+Canonical vocabulary for the Archbook application and its shared project model. Keep design and computational model terminology local to the project that uses it.
 
 ## Project information
 

@@ -1,6 +1,6 @@
 # 003 — Facade grid migration
 
-Status: Draft
+Status: Active
 
 ## Objective
 
@@ -40,10 +40,10 @@ Migrate the first operation of an existing Grasshopper facade workflow into Arch
 - Compare cut locations, cell counts, coverage and adjacency. Compare coverage against the precise input base as well, since the Grasshopper cells may be faceted. Exclude manual reference sublayer classifications. If the development portion introduces an artificial border, distinguish it from a physical facade boundary when checking adjacency.
 - Use a private reduced fixture or the existing Model build scope to iterate on the portion before a deliberate full build. A scoped result follows the existing runtime rule for partial results and cannot satisfy a downstream full-model dependency.
 
-### Proposed for approval
+### Subdivision and exchange
 
 - Keep connected partial cuts that enclose regions, ignore dangling cuts with a diagnostic, and preserve valid irregular faces and holes in B-rep form. If the split cannot preserve exact coverage or topology, fail the build with area and source diagnostics so the last accepted result remains available.
-- Include native edge preview and exact downstream exchange. Defer named mixed STEP export and standalone Rhino curve export until an explicit export workflow needs them.
+- Preview standalone edge curves and transfer them as exact geometry to dependent Models. Rebuild and internal geometry exchange have independent contracts from user-facing Export. Defer combined STEP export of cell faces and standalone edge curves, and standalone curve output in Rhino 3DM.
 
 ## Stage 01 — Verify the exact input and cut route
 
@@ -91,6 +91,7 @@ Depends on: Stage 01
 ### Acceptance
 
 - [ ] One rectangular synthetic base with one cut in each direction publishes four cells and twelve edge segments. Eight perimeter segments have one incident cell and four interior segments have two. References agree in both directions and shuffling input traversal preserves IDs and relationships.
+- [ ] A synthetic cut network with connected partial cuts and a dangling branch publishes the regions enclosed by the connected cuts and diagnoses the dangling branch. Valid irregular cells retain their face topology.
 - [ ] Invalid or ambiguous input produces an actionable area or source ID diagnostic. A corrected saved input rebuilds successfully. Failed or cancelled work preserves the last accepted runtime result according to the existing build contract.
 - [ ] The private project rebuilds through Parametric Models and the file request path. The selected portion matches the agreed topology, coverage and cut placement. A full build evaluates both facade areas. Local browser captures show cell and edge inspection. Captures and per-area results stay with the project.
 - [ ] Repository tests pass. Git history for the increment, the produced distribution and its service-worker precache exclude private files.
@@ -101,4 +102,4 @@ Pending.
 
 ## Evaluation
 
-Pending. Activation requires agreement on the open design decisions, the verification boundaries and the staged specification.
+Pending implementation and verification.
