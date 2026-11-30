@@ -30,7 +30,7 @@ function dependencyPaths(roots, lock) {
 export async function writeNotices(dir, lock) {
   const notices = join(dir, 'notices');
   await mkdir(notices, { recursive: true });
-  await cp('docs/dependencies.md', join(notices, 'dependencies.md'));
+  await cp('docs/archive/261130_dependencies.md', join(notices, 'dependencies.md'));
   for (const path of dependencyPaths(browserPackages, lock)) {
     for (const entry of await readdir(path, { withFileTypes: true })) {
       if (!entry.isFile() || !/^(licen[cs]e|notice|copying|ofl)/i.test(entry.name)) continue;

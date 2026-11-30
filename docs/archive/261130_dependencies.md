@@ -1,7 +1,5 @@
 # Archbook dependency notices and source
 
-> Archived source document. Retained as historical evidence; see [current architecture](../ARCHITECTURE.md) and [Prototype 01 evaluation](../specs/001-initial-prototype.md) for reconciliation. Operational and dependency references are retained as of their recorded revision.
-
 Archbook uses pinned packages from `package-lock.json`. The production build includes the upstream notices. Engine versions are SMLib WASM 0.6.2, Replicad and its OpenCascade build 1.2.1, and McNeel rhino3dm.js 9.2.0-beta.2.
 
 - [ClassCAD SMLib JavaScript and WASM source for 0.6.2](https://github.com/awv-informatik/smlibpy/tree/a6320aa21df7c7fa4980e10ed5a94f5bcd94ce65)
