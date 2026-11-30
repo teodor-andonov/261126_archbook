@@ -1,8 +1,10 @@
 # Archbook 01 — Prototype Brief
 
+> Archived source document. Retained as historical evidence; see [current architecture](../ARCHITECTURE.md) and [Prototype 01 evaluation](../specs/001-initial-prototype.md) for reconciliation. Operational and dependency references are retained as of their recorded revision.
+
 **Version:** 0.1 · 26 November 2026  
 **Status:** Initial implementation brief, pending review  
-**Companion:** [Archbook — Application Definition](archbook-application-definition.md)
+**Companion:** [Archbook — Application Definition](261126_application-definition.md)
 
 ## 1. Objective
 

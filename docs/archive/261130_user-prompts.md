@@ -1,3 +1,6 @@
+# Workspace feedback (archived)
+
+Original user notes; not all requests were implemented.
 
 
 
@@ -18,5 +21,3 @@
 -  lets add icons infront of the commands - they should be consistent and match the button icons
 -  remove the editor and inspector buttons from the top bar
 -  lets change the custom icon for a lucide icon (maybe the pencil-ruler?) in a rounded box - similar style to this one: https://github.com/teodor-andonov/261116-2133_sourcebook-7-pwa/edit/main/src/web/public/sourcebook.svg
-
-

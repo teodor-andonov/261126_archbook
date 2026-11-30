@@ -1,8 +1,10 @@
 # Archbook — Application Definition
 
+> Archived source document. Retained as historical evidence; see [current architecture](../ARCHITECTURE.md) and [Prototype 01 evaluation](../specs/001-initial-prototype.md) for reconciliation. Operational and dependency references are retained as of their recorded revision.
+
 **Version:** 0.1 · 26 November 2026  
 **Status:** Working definition following the design workshops  
-**Companion:** [Archbook 01 — Prototype Brief](archbook-01-prototype-brief.md)
+**Companion:** [Archbook 01 — Prototype Brief](261126_prototype-01-brief.md)
 
 ## 1. Vision
 

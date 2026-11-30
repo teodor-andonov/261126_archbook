@@ -1,8 +1,10 @@
 # Archbook 01 implementation and verification
 
-This is a record of the original local prototype. See the [README](../README.md) for current commands and deployment.
+> Archived source document. Retained as historical evidence; see [current architecture](../ARCHITECTURE.md) and [Prototype 01 evaluation](../specs/001-initial-prototype.md) for reconciliation. Operational and dependency references are retained as of their recorded revision.
 
-The review target is the locally packaged browser application and its independent runtime, exercised by a small synthetic canopy study. The workshop [Application Definition](archbook-application-definition.md) and [prototype brief](archbook-01-prototype-brief.md) remain historical source documents. The agreed prototype uses exact STEP with a JSON sidecar and browser-generated 3DM with attributes. Real Arena work, USD-BRep and hosted publication are later cycles.
+This is a record of the original local prototype. See the [README](../../README.md) for current commands and deployment.
+
+The review target is the locally packaged browser application and its independent runtime, exercised by a small synthetic canopy study. The workshop [Application Definition](261126_application-definition.md) and [prototype brief](261126_prototype-01-brief.md) remain historical source documents. The agreed prototype uses exact STEP with a JSON sidecar and browser-generated 3DM with attributes. Real Arena work, USD-BRep and hosted publication are later cycles.
 
 ## Implementation
 
@@ -19,7 +21,7 @@ The review target is the locally packaged browser application and its independen
 - The browser integration exercise uses Chromium filesystem handles on a disposable origin-private project so it can automate the workflow. The native OS picker requires a hand-operated acceptance check. The UI integration run builds both engines, exports both CAD formats and a linked sheet, verifies 3DM trim loops and checks offline app startup.
 - The independent runtime check extracts the release outside the development checkout and executes a fresh build/query/render batch.
 
-See the [review guide](review-guide.md) for operations and supported scope.
+See the [review guide](261130_review-guide.md) for operations and supported scope.
 
 ## Review status against the brief
 

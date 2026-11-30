@@ -1,5 +1,7 @@
 # Archbook 01 review
 
+> Archived source document. Retained as historical evidence; see [current architecture](../ARCHITECTURE.md) and [Prototype 01 evaluation](../specs/001-initial-prototype.md) for reconciliation. Operational and dependency references are retained as of their recorded revision.
+
 ## Start the app
 
 Open [Archbook on GitHub Pages](https://teodor-andonov.github.io/261126_archbook/) in desktop Chrome or Edge. To try a local build, run `npm run build` and `npm run preview` and open `http://127.0.0.1:4387/`. Install Archbook from the browser's app menu if you want a standalone window.

@@ -1,17 +1,24 @@
 # Archbook development
 
-- Keep architectural projects independent of this application checkout. Keep authored project files authoritative and use stable resource IDs across moves.
-- Share project and computation operations across the workspace UI and the PWA's file request entry point. Keep file access at the adapter boundary and keep geometry engines out of core.
-- Use explicit commands for project mutations, modelling and outputs. Opening a project reads descriptors. Rebuild and Export have separate entry points.
-- Keep each workspace panel single-instance. Commands can also open as a temporary popup. Keep the neutral workspace theme in `src/app/theme.css` and reserve outlines for focus or selection.
-- Keep Model Editor for model exploration, Parametric Models for parameters and execution, View Editor for saved graphics and annotations, Page Editor for sheet composition, and Inspector for selection properties.
-- Autosave authored changes through project file adapters and preserve drafts on write failures and disk conflicts. Rebuild resolves required upstream models by default. Build All uses the shared runtime in dependency order.
-- Put publishable synthetic demos in `demos/`. Keep private project inputs and disposable outputs out of version control.
-- Keep routine commands to `dev`, `build`, `preview`, `test` and `verify:browser`. Build the site, demos and notices into `dist/`. GitHub Actions publishes that directory to Pages.
-- Write project-level agent guidance and the skill on project creation and demo copy. Document the open-PWA workflow and the request and result formats. Keep request records under the ignored `.archbook/` folder and write agent exports to the workspace's shared `outputs/` paths.
-- Record durable development decisions here. Keep background, verification records and conversation notes in `docs/`.
-- Commit all existing project changes, if any, before starting an update. Commit all changes when the update is complete, and use focused intermediate commits for large updates to keep the history clean.
-- Run `npm test` before handover. For meaningful UI changes inspect actual browser captures. Record verified versions, timings and limitations when they affect the result.
-- After completing and verifying an update, push the committed changes to `origin/main` by default unless the user asks otherwise. A push to `main` triggers the GitHub Pages deployment workflow.
+## Architecture
 
-- Keep the deployed PWA manifest ID stable and unique to this app's Pages path; scope the worker and namespace caches/storage. Never use an origin-root ID for a subdirectory app.
+- Keep projects independent of this checkout, authored files authoritative and resource IDs stable across moves.
+- Keep geometry engines outside core; share project/computation operations across the UI and file requests. Use file adapters and explicit commands; separate Rebuild from Export. Rebuild resolves dependencies; Build All uses dependency order.
+- Keep the PWA browser-only. Generate project guidance and skill on creation/copy; keep requests/results in ignored .archbook/ and agent outputs in shared outputs/.
+- Autosave authored changes; preserve drafts on failures and external conflicts.
+- Keep panels single-instance, neutral UI in `src/app/theme.css` and outlines for focus/selection. Model Editor explores models; Parametric Models executes; View/Page Editors author graphics/compositions; Inspector edits selection properties.
+- Keep manifest ID unique/stable for the Pages path; scope worker and namespace caches/storage.
+
+## Documentation
+
+- Treat `docs/ARCHITECTURE.md` as intended reality (WHY motivation, WHAT functionality, HOW proposed realisation), specs as agreed increments, code/tests as actual reality.
+- Search headings before reading; retrieve only relevant sections. Do not load full conceptual documents for orientation or recursively follow references. Use `docs/GLOSSARY.md` for terms and `docs/DECISIONS.md` for rationale.
+- Follow the applicable spec in `docs/specs/` and its explicit references. Consult archive only for relevant historical evidence.
+- Prefix supplementary docs/notes with `YYMMDD_`; exempt standard docs, numbered specs and required filenames. Record durable knowledge in the appropriate canonical document.
+
+## Development and delivery
+
+- Keep publishable synthetic demos in demos/; exclude private inputs and disposable outputs. Preserve dependency notices and corresponding source.
+- Use npm scripts dev, build, preview, test and verify:browser. Build app, demos and notices into dist/.
+- Commit existing project changes before updates; commit completed work with focused intermediate commits for large updates. Run npm test; for meaningful UI changes inspect actual browser captures. Report versions, timings and limitations where relevant.
+- Push verified updates to origin/main by default; verify Pages deployment.

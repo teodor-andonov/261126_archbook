@@ -7,3 +7,4 @@ output/
 .playwright-cli/
 /demos/*/.archbook/
 /demos/*/outputs/
+/docs/dev-recap.json

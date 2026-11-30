@@ -1,6 +1,6 @@
 # Archbook
 
-Archbook is a local Chromium workspace for computational architectural design and presentation. Each architectural project lives in its own folder.
+Archbook is a local-first architectural project environment for computational design and presentation. Humans and agents work on the same independent project folders.
 
 Open [Archbook on GitHub Pages](https://teodor-andonov.github.io/261126_archbook/) in desktop Chrome or Edge. Use **Copy sample project to an empty folder** to try the synthetic Canopy Study.
 
@@ -16,22 +16,26 @@ npm run dev
 | Command | Purpose |
 | --- | --- |
 | `npm run dev` | Serve the app locally with live updates. |
-| `npm run build` | Build the static app, demos and dependency notices into `dist/`. |
-| `npm run preview` | Serve the production build at `http://127.0.0.1:4387/`. |
-| `npm test` | Run automated project and geometry tests. |
-| `npm run verify:browser` | Exercise the production app in Chromium while preview is running. Captures and exports go to `output/playwright/`. |
+| `npm run build` | Build the static app, demos and dependency notices into dist/. |
+| `npm run preview` | Serve the production build at http://127.0.0.1:4387/. |
+| `npm test` | Run automated project, runtime, request queue and geometry tests. |
+| `npm run verify:browser` | Exercise the production app in Chromium while preview is running; captures/exports in output/playwright/. |
 
-Pushes to `main` run the tests and build in GitHub Actions, which publishes `dist/` to GitHub Pages. The checked-in Canopy Study under `demos/` is served during development and copied into the production build.
+Pushes to main run tests and build in GitHub Actions and publish dist/ to GitHub Pages. Normal PWA use needs no Node installation.
 
-## Running Archbook with an agent
+## Work with an agent
 
-Open a trusted project in Archbook and give the agent access to that folder. The agent edits the project's files directly. For computation, it publishes JSON in `.archbook/requests/` and reads the response in `.archbook/results/`. Archbook writes exports to `outputs/`, whether they come from the UI or a file request. The agent uses ordinary file operations and needs no Archbook installation or browser control.
+Open a trusted project in Archbook and give the agent access to that folder. The agent edits project files directly and publishes JSON requests under .archbook/requests/; the open PWA executes supported operations and writes matching results under .archbook/results/ and exports under outputs/. Requests can execute project model code, so share write access only with trusted agents. No standalone Archbook runtime is required.
 
-New projects and demo copies include the Archbook skill. In an existing project, run **Update Archbook agent skill** from Commands.
+New projects and demo copies include the Archbook skill. For existing projects, run **Update Archbook agent skill** in Commands. See the [walkthrough and request example](docs/archive/261130_review-guide.md) for practical usage.
 
-- [Review and file request guide](docs/review-guide.md)
-- [File request architecture and verification](docs/file-agent-workflow.md)
-- [Application definition](docs/archbook-application-definition.md)
-- [Original prototype brief](docs/archbook-01-prototype-brief.md)
-- [Prototype 01 implementation and verification](docs/implementation-plan.md)
-- [Dependency notices and source](docs/dependencies.md)
+## Documentation
+
+- [Architecture](docs/ARCHITECTURE.md): complete intended application, WHY/WHAT/HOW.
+- [Glossary](docs/GLOSSARY.md): canonical domain vocabulary.
+- [Decisions](docs/DECISIONS.md): consequential choices and rationale.
+- [Prototype 01](docs/specs/001-initial-prototype.md): original increment, verification and limitations; concluded, not fully accepted.
+- [Archived file-agent workflow](docs/archive/261130_file-agent-workflow.md): protocol and verification record.
+- [Dependency notices and corresponding source](docs/archive/261130_dependencies.md): technical/licensing reference.
+
+Historical material is retained in docs/archive/; do not treat historical implementation plans as current architecture.
