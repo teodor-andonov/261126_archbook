@@ -49,9 +49,12 @@ button.primary:hover:not(:disabled) { background: var(--surface-hover); }
 .properties { display: grid; grid-template-columns: minmax(68px, 1fr) 1.7fr; gap: 4px 8px; margin: 7px 0; }
 .properties dt { color: var(--muted); }
 .properties dd { margin: 0; overflow-wrap: anywhere; }
+.attribute-values { list-style: none; margin: 0; padding: 0; }
+.attribute-entries { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 8px; margin: 0; }
 .viewer-frame { flex: 1; min-height: 0; position: relative; overflow: hidden; }
 .save-status { overflow-wrap: anywhere; font-size: 11px; }
 .viewer-frame canvas { display: block; position: absolute; inset: 0; width: 100%; height: 100%; }
+.model-canvas > canvas:focus { outline: none; }
 .view-canvas.placing canvas { cursor: crosshair; }
 .toolbar [aria-pressed="true"] { background: var(--surface-high); color: var(--fg); }
 .viewer-overlay { pointer-events: none; }

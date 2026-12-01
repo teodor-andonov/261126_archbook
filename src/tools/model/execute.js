@@ -24,9 +24,13 @@ export function createEvaluator(importSource, exportRhino) {
         if (invalid) throw new Error(String(invalid));
         const inputs = {};
         for (const [name, input] of Object.entries(payload.inputs)) {
-          inputs[name] = { records: input.records, geometry: {} };
+          const geometry = Object.create(null);
+          inputs[name] = { records: input.records, geometry };
           for (const [id, step] of Object.entries(input.geometry)) {
-            inputs[name].geometry[id] = await engine.importStep(step);
+            geometry[id] = await engine.importStep(step);
+          }
+          for (const { id, rhinoGuid } of input.records) {
+            if (rhinoGuid && geometry[id]) Object.defineProperty(geometry, rhinoGuid, { value: geometry[id] });
           }
         }
         report({ phase: 'Computing geometry' });
@@ -38,12 +42,13 @@ export function createEvaluator(importSource, exportRhino) {
         for (const [index, record] of records.entries()) {
           const layer = record.layer ?? 'unlayered';
           const type = record.type.replace(/([a-z])([A-Z])/g, '$1-$2').toLowerCase();
-          record.displayName = payload.id + '/' + layer + '_' + type + '_' + index;
+          record.rhinoGuid = record.id;
           const step = locations.get(record.id);
           if (step) record.stepSource = step;
+          record.id = payload.id + '/' + layer + '_' + type + '_' + index;
         }
         if (payload.stepCompanion) {
-          const ids = new Set(records.map(({ id }) => id));
+          const ids = new Set(records.map(({ rhinoGuid }) => rhinoGuid));
           const unknown = Object.keys(companions).find((id) => !ids.has(id));
           if (unknown) throw new Error('STEP companion refers to missing Rhino source ' + unknown + '.');
         }
@@ -68,7 +73,15 @@ export function createEvaluator(importSource, exportRhino) {
     if (!accepted) throw new Error('Build the model first.');
     if (action === 'preview') return previewRecords(accepted, payload.tolerance, report);
     if (action === 'geometry') {
-      if (!accepted.engine) return accepted.companions;
+      if (!accepted.engine) {
+        const geometry = Object.create(null);
+        const wanted = payload.ids && new Set(payload.ids);
+        for (const { id, rhinoGuid } of accepted.records) {
+          const step = accepted.companions[rhinoGuid];
+          if (step && (!wanted || wanted.has(id) || wanted.has(rhinoGuid))) geometry[id] = step;
+        }
+        return geometry;
+      }
       const result = {};
       for (const { id, shape } of accepted.records) {
         if (shape && (!payload.ids || payload.ids.includes(id))) result[id] = await accepted.engine.exportStep([shape]);

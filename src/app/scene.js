@@ -8,6 +8,14 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const colors = ['#829f93', '#c4795c', '#798ea2', '#a99a79', '#a78eae', '#789f9e'];
 export const objectKey = ({ modelId, id }) => JSON.stringify([modelId, id]);
+export function objectKeys(records) {
+  const aliases = new Map(records.filter(({ rhinoGuid }) => rhinoGuid)
+    .map((record) => [objectKey({ modelId: record.modelId, id: record.rhinoGuid }), objectKey(record)]));
+  return (reference) => {
+    const key = typeof reference === 'string' ? reference : objectKey(reference);
+    return aliases.get(key) ?? key;
+  };
+}
 export const annotationKey = (annotation, index) => annotation.id ?? 'legacy:' + index;
 
 const vector = (value) => new THREE.Vector3(...value);
@@ -79,6 +87,7 @@ export function createScene(upAxis = 'Z', { forExport = false } = {}) {
   let width = 1, height = 1;
   let settings = defaultCamera;
   let data = {};
+  let resolveKey = objectKey;
   let selectionColor;
   let selectedKeys = new Set();
 
@@ -266,17 +275,19 @@ export function createScene(upAxis = 'Z', { forExport = false } = {}) {
   function setRecords(records, view = {}, interactive = {}) {
     clear();
     data = view;
+    resolveKey = objectKeys(records);
     const opacity = view.style?.backgroundOpacity;
     renderer.setClearColor(view.style?.background ?? '#f2f2f2',
       Number.isFinite(opacity) ? THREE.MathUtils.clamp(opacity, 0, 1) : 1);
     const wanted = Array.isArray(view.models) ? new Set(view.models) : null;
-    const hidden = new Set([...(view.hidden ?? []), ...(interactive.hidden ?? [])].map((ref) => typeof ref === 'string' ? ref : objectKey(ref)));
-    const selected = new Set((interactive.selection ?? []).map(objectKey));
+    const hidden = new Set([...(view.hidden ?? []), ...(interactive.hidden ?? [])].map(resolveKey));
+    const selected = new Set((interactive.selection ?? []).map(resolveKey));
+    const highlights = new Set((view.highlights ?? []).map(resolveKey));
     records.forEach((record, index) => {
       const key = objectKey(record);
       if ((wanted && !wanted.has(record.modelId)) || hidden.has(key) ||
           (interactive.isolated && !selected.has(key)) || !(view.filters ?? []).every((rule) => filterRecord(record, rule))) return;
-      const highlight = (view.highlights ?? []).some((item) => objectKey(item) === key);
+      const highlight = highlights.has(key);
       const color = highlight ? '#2563eb' : recordColor(record, index, view);
       for (const part of record.parts) addGeometry(part, color, view.style ?? {}, record, highlight || Boolean(view.analysis || record.attributes?.color));
     });
@@ -303,7 +314,7 @@ export function createScene(upAxis = 'Z', { forExport = false } = {}) {
   }
 
   function setSelection(references, color) {
-    const next = new Set(references.map(objectKey));
+    const next = new Set(references.map(resolveKey));
     if (color === selectionColor && next.size === selectedKeys.size && [...next].every((key) => selectedKeys.has(key))) return;
     const redraw = next.size || selectedKeys.size;
     selectionColor = color;
@@ -321,7 +332,7 @@ export function createScene(upAxis = 'Z', { forExport = false } = {}) {
   }
 
   function frame(selection) {
-    const chosen = selection?.length ? selection.map(objectKey) : [...anchors.keys()];
+    const chosen = selection?.length ? selection.map(resolveKey) : [...anchors.keys()];
     const bounds = new THREE.Box3();
     chosen.forEach((key) => { if (anchors.has(key)) bounds.union(anchors.get(key)); });
     if (bounds.isEmpty()) return;
@@ -389,7 +400,7 @@ export function createScene(upAxis = 'Z', { forExport = false } = {}) {
     context.textBaseline = 'middle';
     for (const [index, annotation] of (data.annotations ?? []).entries()) {
       const key = annotationKey(annotation, index);
-      const bounds = annotation.object && anchors.get(objectKey(annotation.object));
+      const bounds = annotation.object && anchors.get(resolveKey(annotation.object));
       if (annotation.object && (!bounds || bounds.isEmpty())) continue;
       const at = annotation.at ?? (bounds && bounds.getCenter(new THREE.Vector3()).toArray());
       const highlight = annotationId === key ? selectionColor : undefined;

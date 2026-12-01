@@ -4,6 +4,9 @@
   "name": "Clearance study",
   "engine": "smlib",
   "entry": "main.js",
+  "parameters": {},
+  "buildScope": null,
+  "previewTolerance": 0.5,
   "inputs": { "canopy": "canopy" },
   "inputGeometry": { "canopy": ["support-1"] }
 }

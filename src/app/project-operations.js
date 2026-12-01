@@ -52,7 +52,7 @@ export function agentOperations(session, { rebuild, exportModel, artwork }) {
         const { runtime } = session();
         if (!await runtime.fresh(target)) throw new Error('Rebuild model ' + target + ' before inspecting.');
         const records = runtime.states.get(target).records.filter((record) =>
-          [record.name, record.displayName, record.id, record.type, ...Object.values(record.attributes)].join(' ').toLowerCase().includes(query.toLowerCase()));
+          [record.id, record.name, record.rhinoGuid, record.type, ...Object.values(record.attributes)].join(' ').toLowerCase().includes(query.toLowerCase()));
         return { modelId: target, matching: records.length, records: records.slice(0, count).map(({ parts, ...record }) => record) };
       };
     }],

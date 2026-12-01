@@ -4,7 +4,9 @@
   "name": "Canopy study",
   "engine": "smlib",
   "entry": "main.js",
-  "parameters": "parameters.json",
+  "parameters": {"depth":24},
+  "buildScope": null,
+  "previewTolerance": 0.5,
   "assignments": "assignments.json",
   "inputs": {
     "reference": "reference"

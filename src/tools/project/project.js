@@ -156,7 +156,10 @@ export async function newModel(project, folder, engine) {
   const id = crypto.randomUUID();
   const expression = engine === 'smlib' ? 'cad.Box(100, 100, 100)' : 'cad.makeBaseBox(100, 100, 100)';
   await files.write(joinPath(base, 'main.js'), 'export function build({ cad }) {\n  return [{ id: "solid", name: "Solid", shape: ' + expression + ' }];\n}\n');
-  await writeJSON(files, joinPath(base, 'model.json'), { schemaVersion: 1, id, name: base.split('/').at(-1), engine, entry: 'main.js' });
+  await writeJSON(files, joinPath(base, 'model.json'), {
+    schemaVersion: 1, id, name: base.split('/').at(-1), engine, entry: 'main.js',
+    parameters: {}, buildScope: null, previewTolerance: 0.5,
+  });
   return id;
 }
 

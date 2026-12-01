@@ -132,7 +132,6 @@ project/
     design/
       model.json
       main.js
-      parameters.json
       assignments.json
   media/
     views/
@@ -159,9 +158,9 @@ project/
 - Current source loader uses esbuild-wasm for relative .js imports within a package and provides engine APIs through `build({ cad, parameters, assignments, inputs, scope })`. Optional validation checks parameters. Published records have unique model-local IDs.
 - Common object reference: `{ modelId, id }`. Public record contains identity, name, semantic type, role, optional layer/groups, typed attributes, named relationships, provenance and display parts. The owning worker retains the native shape. A model can supply display parts with a native shape when it can generate them directly. Non-geometric records remain valid.
 - A model's editable assignment contract determines how authored choices are interpreted. Report unmatched assignments; no universal topology naming or automatic retargeting by list index.
-- Dependency order follows explicit named model inputs. Reject cycles, missing/ambiguous inputs and incompatible or stale geometry. Rebuild resolves required upstream models by default; Build All evaluates all in dependency order. Force rebuild is explicit; preview-only changes should reuse accepted native work.
+- Dependency order follows explicit named model inputs. Rebuild resolves upstream models, and Build All evaluates every model in dependency order. Both read `parameters`, `buildScope`, and `previewTolerance` from that model's `model.json`. The Parametric Models panel saves these settings explicitly. A dependency supplies the geometry and records from its configured scope. Legacy parameters files are still readable. Changing preview quality can reuse accepted native geometry.
 - Build revisions cover source snapshots, project conventions and upstream versions. Cancel retires pending workers and prevents obsolete acceptance. Keep valid accepted results on failure/cancellation where possible. Export/inspect require fresh results and must not silently rebuild.
-- Native computation and tessellation are distinct, with separate timings. Scope-specific results are not valid substitutes for required full upstream builds.
+- Native computation and tessellation are distinct, with separate timings.
 - Runtime is disposable on workspace close. Reopen discovers files; compute is explicit. Optional automatic rebuild remains a potential invocation policy, not a different model architecture.
 
 ### Geometry and interoperability

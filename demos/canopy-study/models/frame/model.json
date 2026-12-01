@@ -4,6 +4,8 @@
   "name": "Edge frame",
   "engine": "replicad",
   "entry": "main.js",
-  "parameters": "parameters.json",
+  "parameters": {"width":6},
+  "buildScope": null,
+  "previewTolerance": 0.5,
   "controls": [{ "id": "width", "type": "number", "min": 2, "max": 20, "units": "mm" }]
 }

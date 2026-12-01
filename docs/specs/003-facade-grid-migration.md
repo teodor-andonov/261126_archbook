@@ -38,7 +38,7 @@ Migrate the first operation of an existing Grasshopper facade workflow into Arch
 - Publish exact trimmed cell faces and shared edge curves with stable model-local IDs for repeat builds of the same topology, facade area, source provenance, source priority where available and bidirectional cell–edge references.
 - Compare a small, contiguous facade portion against the saved Grasshopper grid in the project's inbox. Choose the portion by area and a bounded run of bays and levels, preferably including a perimeter or trim and a shared interior edge. Record how the development inputs and matching reference objects were selected. Keep the originals intact and inspect only the geometry needed for that portion. Report aggregate evidence and selected mismatches.
 - Compare cut locations, cell counts, coverage and adjacency. Compare coverage against the precise input base as well, since the Grasshopper cells may be faceted. Exclude manual reference sublayer classifications. If the development portion introduces an artificial border, distinguish it from a physical facade boundary when checking adjacency.
-- Use a private reduced fixture or the existing Model build scope to iterate on the portion before a deliberate full build. A scoped result follows the existing runtime rule for partial results and cannot satisfy a downstream full-model dependency.
+- Use a private reduced fixture or the Model build scope to iterate on the portion before a deliberate full build. The configured scope supplies the same result to downstream models in Rebuild and Build All.
 
 ### Subdivision and exchange
 

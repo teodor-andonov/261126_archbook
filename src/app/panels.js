@@ -17,7 +17,7 @@ import { buildPagePanel } from './page-panel.js';
 import { pageProperties } from './page-properties.js';
 import { selectedObjects, selectedPage } from './selection.js';
 import { showMenu } from './context-menu.js';
-import { createScene, objectKey } from './scene.js';
+import { createScene, objectKey, objectKeys } from './scene.js';
 import { viewerSelectionColor } from './selection-highlight.js';
 import { defaultCamera, workingView } from '../tools/project/views.js';
 import { resourceDraft } from './page-drafts.js';
@@ -159,8 +159,7 @@ function objectsPanel(panel, app) {
     const all = records();
     const models = state.project?.models ?? [];
     const selected = new Set(selectedObjects(state).map(objectKey));
-    const hidden = new Set((view?.hidden ?? [...state.hidden]).map((value) =>
-      typeof value === 'string' ? value : objectKey(value)));
+    const hidden = new Set((view?.hidden ?? [...state.hidden]).map(objectKeys(all)));
     const modelScope = Array.isArray(view?.models) ? new Set(view.models) : null;
     const signature = JSON.stringify([query, facet.value, models.map(resourceName), [...expanded],
       [...selected], [...hidden], view?.models]);
@@ -223,7 +222,7 @@ function objectsPanel(panel, app) {
         for (const groupLabel of names?.some(Boolean) ? names : ['Uncategorised']) {
           if (!groups.has(groupLabel)) groups.set(groupLabel, []);
           groups.get(groupLabel).push(record);
-          if (query && ![label, groupLabel, record.name, record.displayName, record.type].join(' ').toLowerCase().includes(query)) continue;
+          if (query && ![label, groupLabel, record.id, record.name, record.rhinoGuid, record.type].join(' ').toLowerCase().includes(query)) continue;
           if (!matching.has(groupLabel)) matching.set(groupLabel, []);
           matching.get(groupLabel).push(record);
         }
@@ -231,7 +230,7 @@ function objectsPanel(panel, app) {
       if (query && !matching.size) return [];
       return row(label, JSON.stringify([id]), 0, entries, { modelId: id, children: () =>
         [...matching].flatMap(([name, visible]) => row(name, JSON.stringify([id, facet.value, name]), 1, visible,
-          { members: groups.get(name), children: () => visible.flatMap((record) => row(record.displayName ?? record.name ?? record.id,
+          { members: groups.get(name), children: () => visible.flatMap((record) => row(record.id,
             JSON.stringify([id, facet.value, name, record.id]), 2, [record], { record })) })),
       });
     });
@@ -288,7 +287,10 @@ function inspector(root, app) {
         return;
       }
     }
-    const chosen = selectedObjects(state).map((ref) => records().find((r) => objectKey(r) === objectKey(ref))).filter(Boolean);
+    const all = records();
+    const resolveKey = objectKeys(all);
+    const linked = new Map(all.map((record) => [objectKey(record), record]));
+    const chosen = selectedObjects(state).map((ref) => linked.get(resolveKey(ref))).filter(Boolean);
     if (!chosen.length) { inspectedObjects = undefined; message(panel, 'Select an object, file, view, or page element.'); return; }
     if (inspectedObjects?.selection === state.selection && chosen.length === inspectedObjects.records.length &&
         chosen.every((record, index) => record === inspectedObjects.records[index])) {
@@ -300,10 +302,40 @@ function inspector(root, app) {
     const properties = chosen.length === 1 ? Object.entries(chosen[0].attributes) : Object.entries(chosen[0].attributes)
       .filter(([name, value]) => chosen.every((record) => JSON.stringify(record.attributes[name]) === JSON.stringify(value)));
     const table = el('dl', 'properties');
-    for (const [key, value] of properties) table.append(el('dt', '', key), el('dd', '', typeof value === 'string' ? value : JSON.stringify(value)));
-    const title = chosen.length === 1 ? chosen[0].displayName ?? chosen[0].name ?? chosen[0].id : chosen.length + ' objects selected';
+    const renderValue = (value) => {
+      if (Array.isArray(value)) {
+        const list = el('ul', 'attribute-values');
+        for (const item of value) {
+          const row = el('li');
+          if (Array.isArray(item) && item.every((part) => part === null || typeof part !== 'object')) {
+            const vector = item.map((part) => typeof part === 'number' ? Number(part.toPrecision(6)) : part);
+            row.textContent = '(' + vector.join(', ') + ')';
+            row.title = '(' + item.join(', ') + ')';
+          } else row.append(renderValue(item));
+          list.append(row);
+        }
+        return list;
+      }
+      if (value && typeof value === 'object') {
+        const entries = el('dl', 'attribute-entries');
+        for (const [key, item] of Object.entries(value)) {
+          const source = chosen.length === 1 && all.find((record) => record.rhinoGuid === key);
+          const cell = el('dd');
+          cell.append(renderValue(item));
+          entries.append(el('dt', '', source ? source.id : key), cell);
+        }
+        return entries;
+      }
+      return document.createTextNode(String(value ?? ''));
+    };
+    if (chosen.length === 1 && chosen[0].rhinoGuid) properties.push(['rhinoGuid', chosen[0].rhinoGuid]);
+    for (const [key, value] of properties) {
+      const cell = el('dd');
+      cell.append(renderValue(value));
+      table.append(el('dt', '', key), cell);
+    }
+    const title = chosen.length === 1 ? chosen[0].id : chosen.length + ' objects selected';
     panel.replaceChildren(group(title, table));
-    if (chosen.length === 1 && !chosen[0].displayName) panel.firstChild.append(el('p', 'muted', chosen[0].modelId + '/' + chosen[0].id));
     if (chosen.length === 1) {
       const record = chosen[0];
       if (record.stepSource) {
@@ -312,10 +344,11 @@ function inspector(root, app) {
         panel.append(group('STEP source', button(file + ' · ' + entity + ' · line ' + line,
           () => run('editor.open', sourcePath(model, file), line))));
       }
-      const linked = new Map(records().map((value) => [objectKey(value), value]));
       for (const [relation, refs] of Object.entries(record.relationships)) {
-        panel.append(group(relation, ...refs.map((ref) => button(linked.get(objectKey(ref))?.displayName ?? ref.modelId + '/' + ref.id,
-          () => run('selection.set', ref)))));
+        panel.append(group(relation, ...refs.map((ref) => {
+          const target = linked.get(resolveKey(ref));
+          return button(target?.id ?? ref.id, () => run('selection.set', target ?? ref));
+        })));
       }
       if (record.provenance?.file) panel.append(group('Source', button(record.provenance.file, () => {
         const model = byId(state.project, 'model', record.modelId);
@@ -559,7 +592,7 @@ function editor(panel, app) {
 
 function modelControls(panel, app) {
   const { run, state } = app;
-  const local = app.modelEditor = { id: null, entry: null, tolerance: 0.5, scope: null };
+  const local = app.modelEditor = { id: null, entry: null };
   const save = panelSave(app, () => local.id === state.activeModel ? local.entry : null);
   const actions = toolbar(save.button);
   const controls = el('div');
@@ -570,7 +603,7 @@ function modelControls(panel, app) {
     { label: 'Export STEP', glyph: Download, action: () => run('model.export', state.activeModel, 'step') },
     { label: 'Export 3DM', glyph: Download, action: () => run('model.export', state.activeModel, '3dm') },
   ]));
-  const reload = iconButton(RotateCcw, 'Reload parameters', () => run('model.reloadParameters'));
+  const reload = iconButton(RotateCcw, 'Reload model settings', () => run('model.reloadParameters'));
   actions.append(rebuild, buildAll, cancel, download, reload, save.status);
   panel.append(actions, controls);
   const status = el('p', 'muted');
@@ -586,15 +619,16 @@ function modelControls(panel, app) {
     if (!id) { rendered = undefined; message(controls, 'Open a project with model packages, or create one.'); return; }
     const model = byId(project, 'model', id);
     const { descriptor } = model;
-    const path = descriptor.parameters && sourcePath(model, descriptor.parameters);
-    if (local.id !== id || local.entry?.path !== (path || undefined)) {
-      let entry = path ? app.parameterDrafts.get(path) : null;
-      const raw = path && !entry ? await project.files.readText(path) : undefined;
+    const path = model.path;
+    if (local.id !== id || local.entry?.path !== path) {
+      let entry = app.parameterDrafts.get(path);
+      const raw = !entry && await project.files.readText(path);
+      const legacy = !entry && typeof descriptor.parameters === 'string'
+        ? JSON.parse((await project.files.readText(sourcePath(model, descriptor.parameters))).replace(/^\uFEFF/, '')) : undefined;
       if (ticket !== generation || state.project?.files !== project.files || state.activeModel !== id) return;
-      if (local.id !== id && rendered?.id !== id) local.scope = null;
       local.id = id;
-      if (!entry && raw !== undefined) {
-        entry = { path, savedText: raw, draft: JSON.parse(raw.replace(/^\uFEFF/, '')) };
+      if (!entry) {
+        entry = { path, savedText: raw, draft: JSON.parse(raw.replace(/^\uFEFF/, '')), legacy };
         app.parameterDrafts.set(path, entry);
       }
       local.entry = entry ?? null;
@@ -606,26 +640,32 @@ function modelControls(panel, app) {
       const kind = select(project.models.map((resource) => [resource.descriptor.id, resourceName(resource)]), id);
       kind.onchange = async () => { await run('model.activate', kind.value); kind.value = state.activeModel; };
       controls.replaceChildren(group('Model', field('Active model', kind), status));
-      if (local.entry) {
-        const entry = local.entry;
+      const entry = local.entry;
+      const values = (typeof entry.draft.parameters === 'string' ? entry.legacy : entry.draft.parameters) ?? {};
+      const change = (patch) => {
+        if (typeof entry.draft.parameters === 'string') entry.draft.parameters = values;
+        Object.assign(entry.draft, patch);
+        app.markDraft(entry, 'settings for ' + resourceName(model));
+      };
+      if (descriptor.engine !== 'rhino' && (descriptor.controls?.length || Object.keys(values).length)) {
         const parameters = group('Parameters');
-        for (const definition of descriptor.controls ?? Object.keys(entry.draft).map((key) => ({ id: key, type: typeof entry.draft[key] }))) {
+        for (const definition of descriptor.controls ?? Object.keys(values).map((key) => ({ id: key, type: typeof values[key] }))) {
           const number = ['number', 'integer'].includes(definition.type);
-          const control = definition.type === 'enum' ? select(definition.options, entry.draft[definition.id])
-            : input(entry.draft[definition.id] ?? '', number ? 'number' : definition.type === 'boolean' ? 'checkbox' : 'text');
-          if (definition.type === 'boolean') control.checked = Boolean(entry.draft[definition.id]);
+          const control = definition.type === 'enum' ? select(definition.options, values[definition.id])
+            : input(values[definition.id] ?? '', number ? 'number' : definition.type === 'boolean' ? 'checkbox' : 'text');
+          if (definition.type === 'boolean') control.checked = Boolean(values[definition.id]);
           if (definition.min !== undefined) control.min = definition.min;
           if (definition.max !== undefined) control.max = definition.max;
-          if (number) control.step = definition.type === 'integer' ? '1' : 'any';
+          if (number) control.step = definition.step ?? (definition.type === 'integer' ? '1' : 'any');
           const apply = (resetInvalid) => {
             if (number && (!control.validity.valid || !Number.isFinite(control.valueAsNumber))) {
-              if (resetInvalid) control.value = entry.draft[definition.id];
+              if (resetInvalid) control.value = values[definition.id] ?? '';
               return;
             }
             const value = number ? control.valueAsNumber : definition.type === 'boolean' ? control.checked : control.value;
-            if (value === entry.draft[definition.id]) return;
-            entry.draft[definition.id] = value;
-            app.markDraft(entry, 'parameters for ' + resourceName(model));
+            if (value === values[definition.id]) return;
+            values[definition.id] = value;
+            change({ parameters: values });
           };
           control.onchange = () => apply(true);
           if (!['boolean', 'enum'].includes(definition.type)) control.oninput = () => apply(false);
@@ -633,12 +673,15 @@ function modelControls(panel, app) {
         }
         controls.append(parameters);
       }
-      const quality = select([['1.5', 'Draft'], ['0.5', 'Medium'], ['0.15', 'Fine']], String(local.tolerance));
-      quality.onchange = () => { local.tolerance = Number(quality.value); };
+      const qualities = [['1.5', 'Draft'], ['0.5', 'Medium'], ['0.15', 'Fine']];
+      const previewTolerance = String(entry.draft.previewTolerance ?? 0.5);
+      if (!qualities.some(([value]) => value === previewTolerance)) qualities.push([previewTolerance, previewTolerance]);
+      const quality = select(qualities, previewTolerance);
+      quality.onchange = () => change({ previewTolerance: Number(quality.value) });
       const evaluation = group('Evaluation', field('Preview quality', quality));
       if (descriptor.scopes?.length) {
-        const scope = select([['', 'All objects'], ...descriptor.scopes.map(({ id, label }) => [id, label])], local.scope ?? '');
-        scope.onchange = () => { local.scope = scope.value || null; };
+        const scope = select([['', 'All objects'], ...descriptor.scopes.map(({ id, label }) => [id, label])], entry.draft.buildScope ?? '');
+        scope.onchange = () => change({ buildScope: scope.value || null });
         evaluation.insertBefore(field('Build scope', scope), evaluation.lastChild);
       }
       controls.append(evaluation, error);

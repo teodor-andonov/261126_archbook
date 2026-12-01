@@ -14,7 +14,7 @@ async function modelSource(project, model) {
   if (companion && Object.keys(d.companions ?? {}).length) throw new Error('Choose one STEP companion layout for the Model.');
   const tree = await listTree(files, base);
   const snapshots = new Map();
-  const declared = [model.path, ...[d.file, d.parameters, d.assignments, companion?.step, companion?.objects, ...Object.values(d.companions ?? {})]
+  const declared = [model.path, ...[d.file, typeof d.parameters === 'string' && d.parameters, d.assignments, companion?.step, companion?.objects, ...Object.values(d.companions ?? {})]
     .filter(Boolean).map((path) => sourcePath(model, path))];
   const paths = new Set([...declared, ...tree.filter(({ path }) => path.endsWith('.js')).map(({ path }) => path)]);
   const revision = [];
@@ -29,9 +29,15 @@ async function modelSource(project, model) {
     return decode.decode(snapshots.get(path));
   };
   const json = (path) => path ? JSON.parse(snapshotText(sourcePath(model, path))) : {};
+  const settings = JSON.parse(snapshotText(model.path));
+  const { buildScope, previewTolerance, ...geometrySettings } = settings;
+  const projectSettings = [project.project.units, project.project.upAxis];
   return {
-    revision: JSON.stringify([project.project.units, project.project.upAxis, revision]),
-    parameters: json(d.parameters),
+    revision: JSON.stringify([...projectSettings, revision]),
+    geometryRevision: JSON.stringify([...projectSettings, geometrySettings, revision.filter(([path]) => path !== model.path)]),
+    parameters: typeof settings.parameters === 'string' ? json(settings.parameters) : settings.parameters ?? {},
+    scope: buildScope ?? null,
+    tolerance: previewTolerance ?? 0.5,
     assignments: json(d.assignments),
     bytes: d.file ? snapshots.get(sourcePath(model, d.file)) : undefined,
     companions: Object.fromEntries(Object.entries(d.companions ?? {}).map(([id, path]) => [id, snapshotText(sourcePath(model, path))])),
@@ -52,17 +58,17 @@ export function createRuntime(initialProject, createWorker, compile, notify = ()
     notify(id, state(id));
   };
 
-  async function fresh(id, visiting = new Set()) {
+  async function fresh(id, visiting = new Set(), configured = false) {
     if (visiting.has(id)) return false;
     const s = state(id);
     if (!s.worker || !s.revision) return false;
     try {
       const model = byId(project, 'model', id);
-      const { revision } = await modelSource(project, model);
-      if (revision !== s.revision) return false;
+      const { revision, scope } = await modelSource(project, model);
+      if (revision !== s.revision || (configured && scope !== s.scope)) return false;
       const next = new Set([...visiting, id]);
       for (const [name, target] of Object.entries(model.descriptor.inputs ?? {})) {
-        if (s.inputs?.[name] !== state(target).version || !await fresh(target, next)) return false;
+        if (s.inputs?.[name] !== state(target).version || !await fresh(target, next, true)) return false;
       }
       return true;
     } catch {
@@ -89,7 +95,7 @@ export function createRuntime(initialProject, createWorker, compile, notify = ()
 
   const rebuild = async (id, options) => buildModel(id, options, buildOrder([id]).slice(0, -1));
   let batch;
-  async function buildAll({ tolerance = 0.5 } = {}) {
+  async function buildAll() {
     if (batch) throw new Error('Build All is already running.');
     const order = buildOrder(project.models.map(({ descriptor }) => descriptor.id));
     const operation = batch = { cancelled: false, id: null };
@@ -98,7 +104,7 @@ export function createRuntime(initialProject, createWorker, compile, notify = ()
       for (const id of order) {
         if (operation.cancelled) throw new Error('Build All was cancelled.');
         operation.id = id;
-        const result = await buildModel(id, { tolerance });
+        const result = await buildModel(id);
         if (operation.cancelled) throw new Error('Build All was cancelled.');
         results.push([id, result]);
       }
@@ -108,7 +114,7 @@ export function createRuntime(initialProject, createWorker, compile, notify = ()
     }
   }
 
-  async function buildModel(id, { tolerance = 0.5, force = false, scope = null } = {}, upstream = []) {
+  async function buildModel(id, { tolerance: previewOverride, force = false, scope: scopeOverride } = {}, upstream = []) {
     const model = byId(project, 'model', id);
     const d = model.descriptor;
     if (d.engine !== 'rhino' && project.project.units && project.project.units !== 'mm') throw new Error('Computational models in this build use millimetres.');
@@ -126,10 +132,10 @@ export function createRuntime(initialProject, createWorker, compile, notify = ()
     report({ phase: upstream.length ? 'Checking dependencies' : 'Reading source' });
     try {
       for (const target of upstream) {
-        const current = state(target).scope === null && await fresh(target);
+        const current = await fresh(target, new Set(), true);
         checkTicket();
         if (!current) {
-          const operation = buildModel(target, { tolerance });
+          const operation = buildModel(target);
           s.dependency = { id: target, ticket: state(target).ticket };
           try { await operation; }
           finally { if (s.ticket === ticket) s.dependency = undefined; }
@@ -137,17 +143,21 @@ export function createRuntime(initialProject, createWorker, compile, notify = ()
       }
       checkTicket();
       const source = await modelSource(project, model);
+      const scope = scopeOverride === undefined ? source.scope : scopeOverride;
+      const tolerance = previewOverride ?? source.tolerance;
+      if (scope !== null && !d.scopes?.some(({ id }) => id === scope)) throw new Error('Unknown build scope for ' + id + ': ' + scope);
+      if (!Number.isFinite(tolerance) || tolerance <= 0) throw new Error('Preview tolerance must be positive for ' + id + '.');
       const inputs = {};
       const versions = {};
       for (const [name, target] of Object.entries(d.inputs ?? {})) {
-        if (state(target).scope !== null || !await fresh(target)) throw new Error('Input ' + name + ' changed during the build. Rebuild again.');
+        if (!await fresh(target, new Set(), true)) throw new Error('Input ' + name + ' changed during the build. Rebuild again.');
         const upstream = state(target);
         versions[name] = upstream.version;
         const geometry = await upstream.worker.run('geometry', { ids: d.inputGeometry?.[name] });
         inputs[name] = { geometry, records: upstream.records.map(({ parts, ...record }) => record) };
       }
       if (s.ticket !== ticket) throw new Error('Build was cancelled or superseded.');
-      const reuse = !force && s.worker && scope === s.scope && source.revision === s.revision && JSON.stringify(versions) === JSON.stringify(s.inputs);
+      const reuse = !force && s.worker && scope === s.scope && source.geometryRevision === s.geometryRevision && JSON.stringify(versions) === JSON.stringify(s.inputs);
       let result;
       if (reuse) {
         result = await s.worker.run('preview', { tolerance }, report);
@@ -169,7 +179,7 @@ export function createRuntime(initialProject, createWorker, compile, notify = ()
       if (s.ticket !== ticket) throw new Error('Build was cancelled or superseded.');
       if (source.revision !== current.revision) throw new Error('Model source changed during the build. Rebuild again.');
       for (const [name, target] of Object.entries(d.inputs ?? {})) {
-        if (versions[name] !== state(target).version || !await fresh(target)) throw new Error('Input changed during the build.');
+        if (versions[name] !== state(target).version || !await fresh(target, new Set(), true)) throw new Error('Input changed during the build.');
       }
       if (s.ticket !== ticket) throw new Error('Build was cancelled or superseded.');
       if (worker) {
@@ -178,7 +188,8 @@ export function createRuntime(initialProject, createWorker, compile, notify = ()
         s.pending = undefined;
         s.version++;
       }
-      announce(id, { ...result, scope, computeMs: result.computeMs ?? 0, error: undefined, status: 'ready', revision: source.revision, inputs: versions });
+      announce(id, { ...result, scope, computeMs: result.computeMs ?? 0, error: undefined, status: 'ready',
+        revision: source.revision, geometryRevision: source.geometryRevision, inputs: versions });
       return s;
     } catch (error) {
       worker?.close();

@@ -18,7 +18,7 @@ import { newPage, newView } from './presentation.js';
 import { monitorProject } from './project-monitor.js';
 import { agentOperations, exportArtwork } from './project-operations.js';
 import { projectSkillFiles, updateProjectSkill } from './project-skill.js';
-import { annotationKey, objectKey } from './scene.js';
+import { annotationKey, objectKey, objectKeys } from './scene.js';
 import { pageDraft, pageElement, resourceDraft } from './page-drafts.js';
 import { selectedObjects, selectedPage } from './selection.js';
 
@@ -628,13 +628,11 @@ async function rebuild(id, force = false, agent = false) {
     await refresh();
     if (build.cancelled) throw new Error('Build was cancelled.');
     build.started = true;
-    const tolerance = agent ? undefined : app.modelEditor.tolerance;
     if (id) {
-      const scope = !agent && app.modelEditor.id === id ? app.modelEditor.scope : null;
-      return await build.runtime.rebuild(id, { tolerance, scope, force });
+      return await build.runtime.rebuild(id, { force });
     }
     log('Building all models');
-    const results = await build.runtime.buildAll({ tolerance });
+    const results = await build.runtime.buildAll();
     log('Built ' + results.length + ' model packages');
     return results;
   } catch (error) {
@@ -671,12 +669,12 @@ add('model.export', 'Export active model', async (id = state.activeModel, format
   if (!format) format = (await ask('Export model', [['Format', select(['step', '3dm'])]], 'Export'))?.[0];
   if (format) return runProjectWork(() => runModelExport(id, format));
 }, modelActive);
-add('model.reloadParameters', 'Reload model parameters', async () => {
+add('model.reloadParameters', 'Reload model settings', async () => {
   const entry = app.modelEditor.entry;
-  if (!await confirmDrafts('reloading model parameters', (draft) => draft === entry)) return;
+  if (!await confirmDrafts('reloading model settings', (draft) => draft === entry)) return;
   if (entry) app.parameterDrafts.delete(entry.path);
   app.modelEditor.id = null;
-  log('Reloaded model parameters');
+  log('Reloaded model settings');
   render();
 }, () => Boolean(app.modelEditor.entry));
 add('selection.set', 'Select object', (record, append = false) => {
@@ -886,7 +884,8 @@ add('view.visibility', 'Set view visibility', (records, visible, modelId) => {
     patch.models = sameModels ? 'all' : [...models];
   }
   if (!modelId) {
-    const hidden = new Map((view.hidden ?? []).map((ref) => [typeof ref === 'string' ? ref : objectKey(ref), ref]));
+    const resolveKey = objectKeys(records);
+    const hidden = new Map((view.hidden ?? []).map((ref) => [resolveKey(ref), ref]));
     for (const { modelId, id } of records) {
       const key = objectKey({ modelId, id });
       if (visible) hidden.delete(key);
