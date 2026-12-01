@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { defaultCamera } from '../tools/project/views.js';
-import { createSelectionHighlight } from './selection-highlight.js';
+import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const colors = ['#829f93', '#c4795c', '#798ea2', '#a99a79', '#a78eae', '#789f9e'];
 export const objectKey = ({ modelId, id }) => JSON.stringify([modelId, id]);
@@ -57,6 +60,10 @@ export function createScene(upAxis = 'Z', canvas) {
   const objects = new THREE.Group();
   scene.add(objects);
   const anchors = new Map();
+  const items = [];
+  const batches = [];
+  const materials = new Map();
+  let frameRequest;
   let camera;
   let controls;
   let changeListener;
@@ -66,10 +73,8 @@ export function createScene(upAxis = 'Z', canvas) {
   let width = 1, height = 1;
   let settings = defaultCamera;
   let data = {};
-  let selection;
   let selectionColor;
   let selectedKeys = new Set();
-  let selectionHighlight;
 
   function updateCamera() {
     const aspect = width / height;
@@ -87,10 +92,6 @@ export function createScene(upAxis = 'Z', canvas) {
     settings = { ...defaultCamera, ...value };
     const old = controls;
     const orthographic = settings.projection === 'orthographic';
-    if (camera && Boolean(camera.isOrthographicCamera) !== orthographic) {
-      selectionHighlight?.dispose();
-      selectionHighlight = undefined;
-    }
     camera = orthographic
       ? new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 1e8)
       : new THREE.PerspectiveCamera(38, width / height, 0.1, 1e8);
@@ -120,20 +121,89 @@ export function createScene(upAxis = 'Z', canvas) {
     controls.enabled = navigationEnabled;
     controls.target.copy(vector(settings.target));
     controls.update();
-    controls.addEventListener('change', () => { draw(); changeListener?.(); });
+    controls.addEventListener('change', () => {
+      if (frameRequest !== undefined) return;
+      frameRequest = requestAnimationFrame(() => {
+        frameRequest = undefined;
+        draw();
+        changeListener?.();
+      });
+    });
     controls.addEventListener('end', () => navigationEnd?.());
   }
 
+  function clearBatches() {
+    objects.clear();
+    for (const batch of batches) batch.geometry.dispose();
+    batches.length = 0;
+  }
+
   function clear() {
-    for (const item of [...objects.children]) {
-      item.removeFromParent();
-      item.geometry.dispose();
-      item.material.dispose();
-    }
+    clearBatches();
+    for (const item of items) item.geometry.dispose();
+    for (const material of materials.values()) material.dispose();
+    materials.clear();
+    items.length = 0;
     anchors.clear();
   }
 
-  function addGeometry(part, color, style, record) {
+  function appearance(kind, color, opacity, lineWidth = 1) {
+    const key = [kind, color?.isColor ? color.getHexString() : color, opacity, lineWidth].join(':');
+    if (!materials.has(key)) {
+      const base = { color, opacity, transparent: opacity < 1 || kind === 'line', depthWrite: opacity >= 1 && kind !== 'line' };
+      const material = kind === 'mesh'
+        ? new THREE.MeshStandardMaterial({ ...base, roughness: 0.78, side: THREE.DoubleSide, flatShading: true,
+          polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 })
+        : kind === 'point'
+          ? new THREE.PointsMaterial({ ...base, size: 5, sizeAttenuation: false })
+          : new LineMaterial({ ...base, linewidth: lineWidth, resolution: new THREE.Vector2(width, height) });
+      materials.set(key, material);
+    }
+    return materials.get(key);
+  }
+
+  function lineItem(lines, material) {
+    const geometry = new LineSegmentsGeometry().setPositions(lines);
+    geometry.computeBoundingBox();
+    return new LineSegments2(geometry, material);
+  }
+
+  function updateDrawables() {
+    clearBatches();
+    const groups = new Map();
+    for (const item of items) {
+      const { kind, base, width: lineWidth } = item.userData;
+      if (selectedKeys.has(item.userData.selectionKey) && selectionColor && base.opacity > 0) {
+        const color = kind === 'mesh' ? base.color.clone().lerp(new THREE.Color(selectionColor), 0.65) : selectionColor;
+        item.material = appearance(kind, color, Math.max(base.opacity, kind === 'mesh' ? 0.8 : 1), lineWidth);
+        objects.add(item);
+      } else {
+        item.material = base;
+        if (kind === 'point' || (kind === 'mesh' && base.transparent)) { objects.add(item); continue; }
+        const key = base.id + ':' + item.renderOrder;
+        if (!groups.has(key)) groups.set(key, { kind, base, order: item.renderOrder, items: [] });
+        groups.get(key).items.push(item);
+      }
+    }
+    for (const group of groups.values()) {
+      const { kind, base, order, items: groupItems } = group;
+      if (groupItems.length === 1) { objects.add(groupItems[0]); continue; }
+      let batch;
+      if (kind === 'mesh') {
+        batch = new THREE.Mesh(mergeGeometries(groupItems.map(({ geometry }) => geometry)), base);
+      } else {
+        const lines = new Float32Array(groupItems.reduce((length, item) => length + item.userData.lines.length, 0));
+        let offset = 0;
+        for (const item of groupItems) { lines.set(item.userData.lines, offset); offset += item.userData.lines.length; }
+        batch = lineItem(lines, base);
+      }
+      batch.renderOrder = order;
+      batches.push(batch);
+      objects.add(batch);
+    }
+  }
+
+  function addGeometry(part, color, style, record, styledCurve) {
     const key = objectKey(record);
     const bounds = anchors.get(key) ?? new THREE.Box3();
     if (part.positions?.length && part.indices?.length) {
@@ -143,35 +213,37 @@ export function createScene(upAxis = 'Z', canvas) {
       geometry.computeVertexNormals();
       geometry.computeBoundingBox();
       bounds.union(geometry.boundingBox);
-      const alpha = style.opacity ?? 1;
-      const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({
-        color, roughness: 0.78, side: THREE.DoubleSide, flatShading: true, opacity: alpha, transparent: alpha < 1,
-      }));
-      mesh.userData.record = record;
-      mesh.userData.selectionKey = key;
-      objects.add(mesh);
-      if (!part.lines?.length && style.edges !== false) {
-        const opacity = style.edgeOpacity ?? 0.72;
-        const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geometry, 22),
-          new THREE.LineBasicMaterial({ color: style.edge ?? '#444444', transparent: opacity < 1, opacity }));
-        edges.userData.selectionKey = key;
-        objects.add(edges);
-      }
+      const material = appearance('mesh', color, style.opacity ?? 1);
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.userData = { record, selectionKey: key, kind: 'mesh', base: material };
+      items.push(mesh);
     }
-    for (const kind of ['lines', 'points']) {
-      if (!part[kind]?.length || (kind === 'lines' && part.positions?.length && style.edges === false)) continue;
+    const boundary = Boolean(part.positions?.length);
+    let lines = part.lines;
+    if (!lines?.length && boundary && style.edges !== false && part.indices?.length) {
+      const edges = new THREE.EdgesGeometry(items.at(-1).geometry, 22);
+      lines = edges.getAttribute('position').array;
+      edges.dispose();
+    }
+    if (lines?.length && (!boundary || style.edges !== false)) {
+      const lineWidth = boundary ? 1 : 2;
+      const material = appearance('line', boundary ? style.edge ?? '#444444' : style.curve ?? (styledCurve ? color : '#3f6387'),
+        boundary ? style.edgeOpacity ?? 0.65 : style.curveOpacity ?? 0.5, lineWidth);
+      const item = lineItem(lines, material);
+      item.renderOrder = boundary ? 1 : 2;
+      item.userData = { record, selectionKey: key, kind: 'line', base: material, boundary, lines, width: lineWidth };
+      items.push(item);
+      bounds.union(item.geometry.boundingBox);
+    }
+    if (part.points?.length) {
       const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute('position', new THREE.BufferAttribute(part[kind], 3));
+      geometry.setAttribute('position', new THREE.BufferAttribute(part.points, 3));
       geometry.computeBoundingBox();
+      const material = appearance('point', color, 1);
+      const item = new THREE.Points(geometry, material);
+      item.userData = { record, selectionKey: key, kind: 'point', base: material };
+      items.push(item);
       bounds.union(geometry.boundingBox);
-      const item = kind === 'points'
-        ? new THREE.Points(geometry, new THREE.PointsMaterial({ color, size: 5, sizeAttenuation: false }))
-        : new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({
-          color: style.edge ?? color, opacity: style.edgeOpacity ?? 1, transparent: style.edgeOpacity < 1,
-        }));
-      item.userData.record = record;
-      item.userData.selectionKey = key;
-      objects.add(item);
     }
     anchors.set(key, bounds);
   }
@@ -191,36 +263,30 @@ export function createScene(upAxis = 'Z', canvas) {
           (interactive.isolated && !selected.has(key)) || !(view.filters ?? []).every((rule) => filterRecord(record, rule))) return;
       const highlight = (view.highlights ?? []).some((item) => objectKey(item) === key);
       const color = highlight ? '#2563eb' : recordColor(record, index, view);
-      for (const part of record.parts) addGeometry(part, color, view.style ?? {}, record);
+      for (const part of record.parts) addGeometry(part, color, view.style ?? {}, record, highlight || Boolean(view.analysis || record.attributes?.color));
     });
+    updateDrawables();
     draw();
   }
 
   function draw() {
-    if (!camera) return;
-    const selected = selectedKeys.size && objects.children.filter((item) => selectedKeys.has(item.userData.selectionKey) &&
-      item.visible && item.material.visible && item.material.opacity > 0);
-    if (selected?.length) {
-      selectionHighlight ??= createSelectionHighlight(renderer, scene, camera, width, height);
-      selectionHighlight.draw(camera, selected, selectionColor);
-    } else renderer.render(scene, camera);
+    if (camera) renderer.render(scene, camera);
   }
 
   function setSelection(references, color) {
-    if (references === selection && color === selectionColor) return;
+    const next = new Set(references.map(objectKey));
+    if (color === selectionColor && next.size === selectedKeys.size && [...next].every((key) => selectedKeys.has(key))) return;
+    const redraw = next.size || selectedKeys.size;
     selectionColor = color;
-    if (references !== selection) {
-      selection = references;
-      selectedKeys = new Set(references.map(objectKey));
-    }
-    if (references.length || selectionHighlight) draw();
+    selectedKeys = next;
+    if (redraw) { updateDrawables(); draw(); }
   }
 
   function resize(w, h) {
     width = Math.max(1, Math.round(w));
     height = Math.max(1, Math.round(h));
     renderer.setSize(width, height, false);
-    selectionHighlight?.resize(width, height);
+    for (const material of materials.values()) if (material.isLineMaterial) material.resolution.set(width, height);
     updateCamera();
     draw();
   }
@@ -241,19 +307,27 @@ export function createScene(upAxis = 'Z', canvas) {
     const rect = renderer.domElement.getBoundingClientRect();
     const pointer = new THREE.Vector2(2 * (event.clientX - rect.left) / rect.width - 1, 1 - 2 * (event.clientY - rect.top) / rect.height);
     const ray = new THREE.Raycaster();
-    ray.params.Line.threshold = 1;
-    ray.params.Points.threshold = 2;
+    const span = camera.isOrthographicCamera ? (camera.top - camera.bottom) / camera.zoom
+      : 2 * camera.position.distanceTo(vector(snapshot().target)) * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+    ray.params.Line2 = { threshold: 6 };
+    ray.params.Points.threshold = span / Math.max(1, rect.height) * 6;
     ray.setFromCamera(pointer, camera);
     return ray;
   }
 
   function pick(event) {
-    return pointerRay(event).intersectObjects(objects.children).map(({ object }) => object.userData.record).find(Boolean);
+    const ray = pointerRay(event);
+    const candidates = items.filter(({ userData, material }) => !userData.boundary && material.opacity > 0);
+    const hits = ray.intersectObjects(candidates, false);
+    const surface = hits.find(({ object }) => object.isMesh);
+    const primitive = hits.find(({ object, distance }) => !object.isMesh &&
+      (!surface || distance <= surface.distance + ray.params.Points.threshold * 2));
+    return (primitive ?? surface)?.object.userData.record;
   }
 
   function annotationPosition(event) {
     const ray = pointerRay(event);
-    const hit = ray.intersectObjects(objects.children)[0];
+    const hit = ray.intersectObjects(items.filter(({ material }) => material.opacity > 0), false)[0];
     if (hit) return hit.point.toArray();
     const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(camera.getWorldDirection(new THREE.Vector3()), vector(snapshot().target));
     return ray.ray.intersectPlane(plane, new THREE.Vector3())?.toArray();
@@ -363,7 +437,10 @@ export function createScene(upAxis = 'Z', canvas) {
     onChange(callback) { changeListener = callback; },
     onNavigationEnd(callback) { navigationEnd = callback; },
     setNavigationEnabled(enabled) { navigationEnabled = enabled; if (controls) controls.enabled = enabled; },
-    dispose() { controls?.dispose(); clear(); selectionHighlight?.dispose(); renderer.dispose(); renderer.forceContextLoss(); },
+    dispose() {
+      if (frameRequest !== undefined) cancelAnimationFrame(frameRequest);
+      controls?.dispose(); clear(); renderer.dispose(); renderer.forceContextLoss();
+    },
   };
 }
 
