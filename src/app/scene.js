@@ -49,8 +49,10 @@ function recordColor(record, index, view) {
   return record.attributes?.color ?? style.surface ?? '#b6b6b6';
 }
 
-export function createScene(upAxis = 'Z', canvas) {
-  const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, preserveDrawingBuffer: true });
+export function createScene(upAxis = 'Z', { forExport = false } = {}) {
+  const renderer = new THREE.WebGLRenderer({
+    alpha: true, antialias: true, preserveDrawingBuffer: forExport, logarithmicDepthBuffer: true,
+  });
   renderer.setPixelRatio(1);
   const scene = new THREE.Scene();
   scene.add(new THREE.HemisphereLight('#ffffff', '#777777', 2.2));
@@ -60,6 +62,11 @@ export function createScene(upAxis = 'Z', canvas) {
   const objects = new THREE.Group();
   scene.add(objects);
   const anchors = new Map();
+  const bounds = new THREE.Box3();
+  const boundsCentre = new THREE.Vector3();
+  const boundsHalfSize = new THREE.Vector3();
+  const direction = new THREE.Vector3();
+  const offset = new THREE.Vector3();
   const items = [];
   const batches = [];
   const materials = new Map();
@@ -67,7 +74,6 @@ export function createScene(upAxis = 'Z', canvas) {
   let camera;
   let controls;
   let changeListener;
-  let navigationEnd;
   let navigationEnabled = true;
   let annotationHits = [];
   let width = 1, height = 1;
@@ -88,6 +94,21 @@ export function createScene(upAxis = 'Z', canvas) {
     camera?.updateProjectionMatrix();
   }
 
+  function fitClippingPlanes() {
+    if (bounds.isEmpty()) return;
+    camera.getWorldDirection(direction);
+    const centre = direction.dot(offset.copy(boundsCentre).sub(camera.position));
+    const extent = Math.abs(direction.x) * boundsHalfSize.x + Math.abs(direction.y) * boundsHalfSize.y
+      + Math.abs(direction.z) * boundsHalfSize.z;
+    const padding = Math.max(1, extent * 0.05);
+    const far = Math.max(1, centre + extent + padding);
+    const near = Math.max(camera.isOrthographicCamera ? 0 : far * 1e-7, centre - extent - padding);
+    if (near === camera.near && far === camera.far) return;
+    camera.near = near;
+    camera.far = far;
+    camera.updateProjectionMatrix();
+  }
+
   function setCamera(value) {
     settings = { ...defaultCamera, ...value };
     const old = controls;
@@ -103,6 +124,7 @@ export function createScene(upAxis = 'Z', canvas) {
       old.dispose();
       connectControls();
     }
+    fitClippingPlanes();
     draw();
   }
 
@@ -121,15 +143,7 @@ export function createScene(upAxis = 'Z', canvas) {
     controls.enabled = navigationEnabled;
     controls.target.copy(vector(settings.target));
     controls.update();
-    controls.addEventListener('change', () => {
-      if (frameRequest !== undefined) return;
-      frameRequest = requestAnimationFrame(() => {
-        frameRequest = undefined;
-        draw();
-        changeListener?.();
-      });
-    });
-    controls.addEventListener('end', () => navigationEnd?.());
+    controls.addEventListener('change', draw);
   }
 
   function clearBatches() {
@@ -145,6 +159,7 @@ export function createScene(upAxis = 'Z', canvas) {
     materials.clear();
     items.length = 0;
     anchors.clear();
+    bounds.makeEmpty();
   }
 
   function appearance(kind, color, opacity, lineWidth = 1) {
@@ -265,12 +280,26 @@ export function createScene(upAxis = 'Z', canvas) {
       const color = highlight ? '#2563eb' : recordColor(record, index, view);
       for (const part of record.parts) addGeometry(part, color, view.style ?? {}, record, highlight || Boolean(view.analysis || record.attributes?.color));
     });
+    for (const box of anchors.values()) bounds.union(box);
+    bounds.getCenter(boundsCentre);
+    bounds.getSize(boundsHalfSize).multiplyScalar(0.5);
     updateDrawables();
     draw();
   }
 
+  function drawNow() {
+    if (!camera) return;
+    fitClippingPlanes();
+    renderer.render(scene, camera);
+  }
+
   function draw() {
-    if (camera) renderer.render(scene, camera);
+    if (forExport || frameRequest !== undefined) return;
+    frameRequest = requestAnimationFrame(() => {
+      frameRequest = undefined;
+      drawNow();
+      changeListener?.();
+    });
   }
 
   function setSelection(references, color) {
@@ -320,8 +349,10 @@ export function createScene(upAxis = 'Z', canvas) {
     const candidates = items.filter(({ userData, material }) => !userData.boundary && material.opacity > 0);
     const hits = ray.intersectObjects(candidates, false);
     const surface = hits.find(({ object }) => object.isMesh);
+    const depthTolerance = !surface ? 0 : camera.isOrthographicCamera ? (camera.top - camera.bottom) / camera.zoom / height
+      : 2 * surface.distance * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / height;
     const primitive = hits.find(({ object, distance }) => !object.isMesh &&
-      (!surface || distance <= surface.distance + ray.params.Points.threshold * 2));
+      (!surface || distance <= surface.distance + depthTolerance));
     return (primitive ?? surface)?.object.userData.record;
   }
 
@@ -432,10 +463,9 @@ export function createScene(upAxis = 'Z', canvas) {
 
   setCamera(settings);
   return {
-    canvas: renderer.domElement, resize, draw, setCamera, snapshot, setRecords, setSelection, frame, pick, connectControls, overlay,
+    canvas: renderer.domElement, resize, drawNow, setCamera, snapshot, setRecords, setSelection, frame, pick, connectControls, overlay,
     annotationPosition, pickAnnotation,
     onChange(callback) { changeListener = callback; },
-    onNavigationEnd(callback) { navigationEnd = callback; },
     setNavigationEnabled(enabled) { navigationEnabled = enabled; if (controls) controls.enabled = enabled; },
     dispose() {
       if (frameRequest !== undefined) cancelAnimationFrame(frameRequest);
@@ -445,11 +475,12 @@ export function createScene(upAxis = 'Z', canvas) {
 }
 
 export async function renderViewImage(view, records, width, height, upAxis) {
-  const stage = createScene(upAxis);
+  const stage = createScene(upAxis, { forExport: true });
   try {
     stage.resize(width, height);
     stage.setCamera(view.camera);
     stage.setRecords(records, view);
+    stage.drawNow();
     const result = document.createElement('canvas');
     result.width = width;
     result.height = height;
