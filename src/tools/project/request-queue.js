@@ -1,7 +1,7 @@
 import { readJSON, writeJSON } from './files.js';
 
-const requests = '.archbook/requests';
-const results = '.archbook/results';
+const requests = '.agents/requests';
+const results = '.agents/results';
 const requestName = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\.json$/;
 const missing = (error) => error.name === 'NotFoundError' || error.code === 'ENOENT';
 const message = (error) => error?.message ?? String(error);

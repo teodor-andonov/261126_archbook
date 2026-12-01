@@ -3,7 +3,7 @@ import './theme.css';
 import './style.css';
 import './docking/modular-studio-reference.css';
 import { createCommands, createContext } from '../core/commands.js';
-import { byId, createProject, initializeWorkingView, newModel, openProject, saveDraft, sourcePath, transferProjectEntry } from '../tools/project/project.js';
+import { byId, createProject, initializeWorkingView, newModel, openProject, resourceName, resourcePath, saveDraft, sourcePath, transferProjectEntry } from '../tools/project/project.js';
 import { writeJSON } from '../tools/project/files.js';
 import { requestQueue } from '../tools/project/request-queue.js';
 import { createDraftSaves } from './draft-saves.js';
@@ -165,11 +165,23 @@ dialog.querySelector('.popup-header').append(iconButton(X, 'Close popup', closeP
 dialog.addEventListener('cancel', (event) => { event.preventDefault(); closePopup(); });
 dialog.addEventListener('click', (event) => { if (event.target === dialog) closePopup(); });
 document.addEventListener('keydown', (event) => {
-  if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.code === 'KeyP') {
+  const modified = event.ctrlKey || event.metaKey;
+  const editable = event.target.closest?.('input, select, textarea, [contenteditable=true]');
+  if (modified && !event.altKey && event.code === 'KeyP' && (!dialog.open || popup)) {
     event.preventDefault();
     if (popup) closePopup(); else run('panel.commands.popup');
   }
-  if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.code === 'KeyS' &&
+  if (!dialog.open && !event.altKey && !event.repeat) {
+    if (modified && !event.shiftKey && event.code === 'Enter' && !editable && modelActive() && !app.build) {
+      event.preventDefault();
+      run('model.rebuild');
+    }
+    if (!modified && !editable && event.target.closest?.('[data-panel=viewer]')) {
+      if (event.code === 'KeyF') run('viewer.frame');
+      if (event.key === 'Escape') run('selection.clear');
+    }
+  }
+  if (modified && !event.shiftKey && event.code === 'KeyS' &&
       !document.querySelector('dialog[open]')) {
     const panel = event.target.closest?.('[data-panel]')?.dataset.panel ?? focusedPanel;
     const save = panels[panel]?.querySelector(':scope > .toolbar > [data-panel-save]');
@@ -183,7 +195,7 @@ document.addEventListener('keydown', (event) => {
 for (const [id, label, command, hint] of [
   ['open-project', 'Open project', 'project.open'],
   ['new-project', 'New project', 'project.create'],
-  ['show-commands', 'Commands', 'panel.commands.popup', 'Ctrl+Shift+P'],
+  ['show-commands', 'Commands', 'panel.commands.popup', 'Ctrl+P or Ctrl+Shift+P'],
 ]) {
   const action = iconButton(commandIcon(command), label, () => run(command));
   action.id = id;
@@ -312,6 +324,7 @@ async function changeProject(project) {
 function attach(project) {
   clearDrafts();
   const runtime = browserRuntime(project, (id, values) => {
+    if (values.progress) { buildProgress(id, values.progress); return; }
     if (values.status === 'building') log('Building ' + id);
     if (values.status === 'ready') {
       const timings = [values.computeMs && ('compute ' + Math.round(values.computeMs) + ' ms'), 'preview ' + Math.round(values.tessellationMs) + ' ms'].filter(Boolean);
@@ -323,7 +336,7 @@ function attach(project) {
   });
   context.update({
     project, runtime, activeModel: project.models[0]?.descriptor.id, selection: null, hidden: new Set(),
-    isolated: false, activeView: null, activePage: null, viewerView: defaultView(project)?.id ?? null, trusted: false,
+    isolated: false, activeView: null, activePage: null, viewerView: defaultView(project)?.id ?? null,
   });
   for (const diagnostic of project.diagnostics) log(JSON.stringify(diagnostic), 'warning');
   log('Opened ' + project.project.name + ' · ' + project.models.length + ' model packages');
@@ -345,8 +358,8 @@ function watchProject(project, runtime) {
     await navigator.locks.request(lockName, { ifAvailable: true }, async (lock) => {
       if (!lock || stopped() || switching || projectWork) return;
       if (!queue) {
-        await files.mkdir('.archbook/requests');
-        await files.mkdir('.archbook/results');
+        await files.mkdir('.agents/requests');
+        await files.mkdir('.agents/results');
         queue = requestQueue(files, operations, () => refresh(files), stopped);
       }
       if (stopped() || switching || projectWork) return;
@@ -553,27 +566,42 @@ add('project.delete', 'Delete project entry', async (path) => {
 add('workspace.reset', 'Reset panel layout', () => workspace.reset());
 add('workspace.maximize', 'Maximise or restore panel group', () => workspace.toggleMaximize(), () => Boolean(workspace.focusedPanel));
 add('model.new', 'Create model package', async () => {
-  const result = await ask('Create model', [['Folder inside models/', input('new-model')], ['Model name', input('New model')],
+  const result = await ask('Create model', [['Folder inside models/', input('new-model')],
     ['Engine', select(['smlib', 'replicad'])]], 'Create');
   if (!result) return;
-  const id = await newModel(state.project, nonempty(result[0]), nonempty(result[1]), result[2]);
+  const id = await newModel(state.project, nonempty(result[0]), result[1]);
   await refresh(); await commands.run('model.activate', id);
 }, ready);
 add('model.activate', 'Activate model', async (id) => {
-  if (!id) id = (await ask('Activate model', [['Model', select(state.project.models.map(({ descriptor }) => [descriptor.id, descriptor.name]), state.activeModel)]], 'Activate'))?.[0];
+  if (!id) id = (await ask('Activate model', [['Model', select(state.project.models.map((resource) => [resource.descriptor.id, resourceName(resource)]), state.activeModel)]], 'Activate'))?.[0];
   if (!id) return;
   context.update({ activeModel: id }); openPanel('model');
 }, modelActive);
 
+function showBuildProgress() {
+  const build = app.build;
+  if (!build) return;
+  const seconds = Math.floor((performance.now() - build.startedAt) / 1000);
+  status.textContent = build.message + ' · ' + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+  status.classList.remove('error');
+}
+
+function buildProgress(id, { phase, done, total }) {
+  const build = app.build;
+  if (!build) return;
+  const label = id + ' · ' + phase;
+  if (label !== build.phase) log(label);
+  build.phase = label;
+  build.message = label + (Number.isFinite(total) && total > 0 ? ' · ' + done + ' of ' + total : '');
+  showBuildProgress();
+}
+
 async function rebuild(id, force = false, agent = false) {
-  const build = app.build = { runtime: state.runtime, id, started: false };
+  const build = app.build = { runtime: state.runtime, id, started: false, startedAt: performance.now(), message: 'Preparing build' };
+  const timer = setInterval(showBuildProgress, 1000);
+  showBuildProgress();
   render();
   try {
-    if (!agent && !state.trusted) {
-      const answer = await ask('Run executable model source?', [], 'Run trusted project code');
-      if (!answer || state.runtime !== build.runtime) return;
-      context.update({ trusted: true });
-    }
     await refresh();
     if (build.cancelled) throw new Error('Build was cancelled.');
     build.started = true;
@@ -589,6 +617,7 @@ async function rebuild(id, force = false, agent = false) {
   } catch (error) {
     if (agent || !build.cancelled) throw error;
   } finally {
+    clearInterval(timer);
     app.build = null;
     render();
   }
@@ -665,7 +694,7 @@ add('selection.hide', 'Hide selected objects', () => {
 add('selection.showAll', 'Show all working-view objects', () => context.update({ hidden: new Set(), isolated: false }), ready);
 add('viewer.frame', 'Frame selection or model', () => app.viewport?.frame(), ready);
 add('viewer.view', 'Activate a saved view', async (id) => {
-  if (id === undefined) id = (await ask('Activate view', [['View', select(state.project.resources.view.map(({ descriptor }) => [descriptor.id, descriptor.name]))]], 'Activate'))?.[0];
+  if (id === undefined) id = (await ask('Activate view', [['View', select(state.project.resources.view.map((resource) => [resource.descriptor.id, resourceName(resource)]))]], 'Activate'))?.[0];
   if (id === undefined) return;
   if (id) byId(state.project, 'view', id);
   context.update({ viewerView: id ?? defaultView(state.project)?.id ?? null, viewerViewRevision: (state.viewerViewRevision ?? 0) + 1,
@@ -734,21 +763,22 @@ add('editor.close', 'Close active source file', async () => {
   app.editor.file = null;
   render();
 }, () => Boolean(app.editor.file));
+add('editor.wrap', 'Toggle Word Wrap', () => app.editor.toggleWrap(), () => Boolean(app.editor?.file));
 add('console.clear', 'Clear diagnostic console', () => context.update({ messages: [] }));
 
 for (const [type, factory, active, available] of [['view', newView, 'activeView', viewActive], ['page', newPage, 'activePage', pageActive]]) {
-  const folder = type === 'view' ? 'media/views/' : 'media/pages/';
   const text = type === 'view' ? 'View' : 'Page';
   add(type + '.new', 'Create saved ' + type, async () => {
     const names = await ask('Create ' + type, [['Name', input('Untitled ' + type)]], 'Create');
     if (!names) return;
     const id = crypto.randomUUID();
-    const descriptor = factory(id, nonempty(names[0]), state.project.models.map(({ descriptor }) => descriptor.id));
-    await writeJSON(state.project.files, folder + id + '.' + type + '.json', descriptor);
+    const name = nonempty(names[0]);
+    const descriptor = factory(id, name, state.project.models.map(({ descriptor }) => descriptor.id));
+    await writeJSON(state.project.files, resourcePath(state.project, type, name), descriptor);
     await refresh(); await commands.run(type + '.open', id);
   }, ready);
   add(type + '.open', 'Open saved ' + type, async (id) => {
-    if (!id) id = (await ask('Open ' + type, [[text, select(state.project.resources[type].map(({ descriptor }) => [descriptor.id, descriptor.name]))]], 'Open'))?.[0];
+    if (!id) id = (await ask('Open ' + type, [[text, select(state.project.resources[type].map((resource) => [resource.descriptor.id, resourceName(resource)]))]], 'Open'))?.[0];
     if (!id) return;
     byId(state.project, type, id);
     context.update({ [active]: id, selection: type === 'page' ? { type, pageId: id } : { type, viewId: id }, isolated: false });
@@ -764,9 +794,10 @@ for (const [type, factory, active, available] of [['view', newView, 'activeView'
   }, () => Boolean(selectedResource(type)));
   add(type + '.duplicate', 'Duplicate current ' + type, async (id = state[active]) => {
     if (!id) return;
-    const { descriptor } = byId(state.project, type, id);
-    const copy = { ...descriptor, id: crypto.randomUUID(), name: descriptor.name + ' copy' };
-    await writeJSON(state.project.files, folder + copy.id + '.' + type + '.json', copy);
+    const resource = byId(state.project, type, id);
+    const name = resourceName(resource) + '-copy';
+    const copy = { ...resource.descriptor, id: crypto.randomUUID(), name };
+    await writeJSON(state.project.files, resourcePath(state.project, type, name), copy);
     await refresh(); await commands.run(type + '.open', copy.id);
   }, available);
 }
@@ -776,7 +807,7 @@ function selectedResource(type) {
 
 function markResource(type, id) {
   const entry = resourceDraft(app, type, id);
-  app.markDraft(entry, entry.draft.name);
+  app.markDraft(entry, resourceName(entry));
 }
 
 add('selection.view', 'Select view or annotation', (viewId, annotationId) => {

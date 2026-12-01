@@ -1,6 +1,6 @@
 import { listTree } from '../tools/project/files.js';
 
-const ignored = /(^|\/)(\.archbook|\.git|node_modules)(\/|$)/;
+const ignored = /(^|\/)(\.archbook|\.git|node_modules)(\/|$)|^\.agents\/(requests|results|work)(\/|$)/;
 
 export function monitorProject(files, refresh, processRequests, report) {
   let closed = false;

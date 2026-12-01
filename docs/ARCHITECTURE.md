@@ -117,10 +117,13 @@ Illustrative project structure (create only relevant resources):
 project/
   project.json
   AGENTS.md
-  .agents/skills/archbook/
-    SKILL.md
-    references/
-  .archbook/                  # ignored local requests/results
+  .agents/
+    skills/archbook/
+      SKILL.md
+      references/
+    requests/                 # ignored
+    results/                  # ignored
+    work/                     # ignored
   models/
     reference/
       model.json
@@ -132,14 +135,17 @@ project/
       assignments.json
   media/
     views/
+      working/
+        working.view.json
     pages/
+      study/
+        study.page.json
     assets/
   documents/
   references/
-  outputs/
 ```
 
-- Root descriptor: schemaVersion, stable project ID, name, units, up axis and default View ID. Nested model packages contain model.json; views and pages use .view.json and .page.json under their designated folders. Discover from filesystem and descriptors, not a duplicated central catalogue.
+- Root descriptor: schemaVersion, stable project ID, name, units, up axis and default View ID. Nested model packages contain model.json; new Views and Pages each have a folder with a .view.json or .page.json descriptor and any exports. Older flat descriptors are still readable. Display labels come from model folder names and View or Page filenames. Discover from filesystem and descriptors, not a duplicated central catalogue.
 - Stable resource IDs survive moves and renames; duplicate resources obtain new IDs. Use IDs for semantic references and paths for file access/imports. Report duplicate identities, invalid descriptors and unresolved references.
 - Authored sources, generated outputs and disposable support files have separate roles. No browser database for authoritative data; layout/theme preferences and offline app assets may use browser storage. No required persistent computed-model cache.
 - Project access uses a user-selected permission-granted folder through an adapter. Keep paths project-relative; external resources require an explicit supported resolution mechanism. Git is optional.
@@ -150,7 +156,7 @@ project/
 
 - Model descriptor identifies stable ID/name, engine/source, entry or file, optional parameters/assignments, typed controls, editable fields, named input IDs, and relevant build scopes. Computational source can span ordinary JavaScript modules.
 - Current source loader uses esbuild-wasm for relative .js imports within a package and provides engine APIs through `build({ cad, parameters, assignments, inputs, scope })`. Optional validation checks parameters. Published records have unique model-local IDs.
-- Common object reference: `{ modelId, id }`. Public record contains identity, name, semantic type, role, optional layer/groups, typed attributes, named relationships, provenance and display parts. Native shape is retained by its owning worker; non-geometric records remain valid.
+- Common object reference: `{ modelId, id }`. Public record contains identity, name, semantic type, role, optional layer/groups, typed attributes, named relationships, provenance and display parts. The owning worker retains the native shape. A model can supply display parts with a native shape when it can generate them directly. Non-geometric records remain valid.
 - A model's editable assignment contract determines how authored choices are interpreted. Report unmatched assignments; no universal topology naming or automatic retargeting by list index.
 - Dependency order follows explicit named model inputs. Reject cycles, missing/ambiguous inputs and incompatible or stale geometry. Rebuild resolves required upstream models by default; Build All evaluates all in dependency order. Force rebuild is explicit; preview-only changes should reuse accepted native work.
 - Build revisions cover source snapshots, project conventions and upstream versions. Cancel retires pending workers and prevents obsolete acceptance. Keep valid accepted results on failure/cancellation where possible. Export/inspect require fresh results and must not silently rebuild.
@@ -194,11 +200,11 @@ project/
 - A human grants folder access by opening the trusted project. Computation requires the project to be open in Archbook; authored edits can occur while closed. Pending requests can run on reopen. This is the stable current approach within HOW; independent execution can be reconsidered if future needs justify it.
 - The original independent Node/CLI runtime was explicitly retired on 30 November 2026. Do not treat that old requirement as current. Preserve shared operation boundaries and browser-independent computational functions where useful, not a second implementation.
 - Use a project-local skill to describe source contracts and request/result protocol. Current generator: `src/app/project-skill.js`. Agents use normal filesystem operations, not a mandatory global CLI, API server or MCP.
-- Agent writes complete UTF-8 JSON via temporary file then rename to a fresh lowercase UUID under .archbook/requests/. Schema version 1 has ordered operations. The PWA preflights the batch, records running status before executing, refreshes sources and executes allowlisted operations using shared UI operations.
-- Matching .archbook/results/ records include status (running, succeeded, failed, interrupted), timestamps, step results, diagnostics, zero-based failure index and project-relative artifacts. A failed step stops the batch; previous effects may remain. Never automatically replay an interrupted request; inspect outputs before retrying with a new ID. Preserve request/result pairs while needed.
-- Current operations: project.inspect, model.rebuild, model.buildAll, model.inspect (bounded query), model.export (STEP/3DM), view.export (PNG), page.export (PDF/PNG). Export writes shared outputs/ paths and can replace earlier artifacts. Dependent operations belong in one ordered batch, since retained build results are workspace-local.
+- Agent writes complete UTF-8 JSON via temporary file then rename to a fresh lowercase UUID under .agents/requests/. Schema version 1 has ordered operations. The PWA preflights the batch, records running status before executing, refreshes sources and executes allowlisted operations using shared UI operations.
+- Matching .agents/results/ records include status (running, succeeded, failed, interrupted), timestamps, step results, diagnostics, zero-based failure index and project-relative artifacts. A failed step stops the batch; previous effects may remain. Never automatically replay an interrupted request; inspect outputs before retrying with a new ID. Preserve request/result pairs while needed.
+- Current operations: project.inspect, model.rebuild, model.buildAll, model.inspect (bounded query), model.export (STEP/3DM), view.export (PNG), page.export (PDF/PNG). Exports are saved beside the owning descriptor and can replace earlier artifacts. Dependent operations belong in one ordered batch, since retained build results are workspace-local.
 - Browser locks coordinate computation/request processing for the same project ID within an origin/browser profile; not a general multiuser concurrency system. Keep one workspace open for predictable build state. The monitor and result protocol avoid replay of completed/interrupted batches and retry result writes.
-- Request publication can execute model source automatically; share project write access only with trusted agents and open only trusted projects. UI-initiated builds explicitly confirm source execution; agent requests follow the open-project trust model. Do not bypass filesystem permissions or treat source imports/workers as a security sandbox.
+- Request publication can execute model source automatically; share project write access only with trusted agents and open only trusted projects. Opening a trusted project grants trust for explicit UI builds and file requests. Do not bypass filesystem permissions or treat source imports/workers as a security sandbox.
 - The [archived request workflow](archive/261130_file-agent-workflow.md) records the design and native-folder verification. For exact live contracts consult the skill generator and `src/tools/project/request-queue.js`, `src/app/project-operations.js`, `src/app/project-monitor.js`.
 
 ### Distribution and verification

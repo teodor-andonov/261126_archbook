@@ -19,7 +19,8 @@ export async function listTree(files, root = '.') {
   for (const entry of entries) {
     const path = joinPath(root, entry.name);
     result.push({ ...entry, path });
-    if (entry.kind === 'directory' && !['.git', '.archbook', 'node_modules'].includes(entry.name)) {
+    if (entry.kind === 'directory' && !['.git', '.archbook', 'node_modules'].includes(entry.name) &&
+        !['.agents/requests', '.agents/results', '.agents/work'].includes(path)) {
       result.push(...await listTree(files, path));
     }
   }

@@ -1,13 +1,15 @@
-import { byId } from '../tools/project/project.js';
+import { joinPath, parentPath } from '../tools/project/files.js';
+import { byId, resourceName } from '../tools/project/project.js';
 import { canvasBytes, currentView, renderPage } from './presentation.js';
 
 export async function exportArtwork(project, runtime, type, id, { format, width, height, dpi }) {
-  const { descriptor } = byId(project, type, id);
+  const resource = byId(project, type, id);
+  const { descriptor } = resource;
   const started = performance.now();
   const bytes = type === 'view'
     ? await canvasBytes(await currentView(project, runtime, descriptor, width, height))
     : await renderPage(project, runtime, descriptor, format, dpi);
-  const path = 'outputs/' + id.replace(/[^a-z0-9_-]/gi, '_') + '.' + format;
+  const path = joinPath(parentPath(resource.path), resourceName(resource) + '.' + format);
   await project.files.write(path, bytes);
   return { path, artifacts: [path], exportMs: performance.now() - started };
 }
@@ -32,7 +34,7 @@ export function agentOperations(session, { rebuild, exportModel, artwork }) {
   return new Map([
     ['project.inspect', () => async () => {
       const { project, models, resources, diagnostics } = session();
-      const describe = ({ path, descriptor }) => ({ path, id: descriptor.id, name: descriptor.name });
+      const describe = (resource) => ({ path: resource.path, id: resource.descriptor.id, name: resourceName(resource) });
       return { project, models, views: resources.view.map(describe), pages: resources.page.map(describe), diagnostics };
     }],
     ['model.rebuild', ({ modelId }) => {

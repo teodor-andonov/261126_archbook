@@ -1,3 +1,4 @@
+import { resourceName } from '../tools/project/project.js';
 import { Ellipsis } from 'lucide';
 import { el, field, group, iconButton, input, select, toolbar } from './dom.js';
 import { pageDraft, pageElement } from './page-drafts.js';
@@ -9,7 +10,8 @@ export function pageProperties(panel, app) {
   let sync;
   return (pageId, elementId) => {
     const { state, run } = app;
-    const page = pageDraft(app, pageId).draft;
+    const entry = pageDraft(app, pageId);
+    const page = entry.draft;
     const item = elementId ? pageElement(app, pageId, elementId) : undefined;
     const value = item ?? page;
     if (displayed === value && rendered?.parentNode === panel) {
@@ -46,7 +48,10 @@ export function pageProperties(panel, app) {
     };
     const actions = item && toolbar(iconButton(Ellipsis, 'Element actions', (event) => pageElementMenu(event.currentTarget, app, pageId, elementId)));
     if (!item) {
-      rendered = group('Page', edit('name', 'Name'), edit('units', 'Units', 'text', ['mm', 'in']),
+      const filename = input(resourceName(entry));
+      filename.readOnly = true;
+      controls.push(() => { filename.value = resourceName(entry); });
+      rendered = group('Page', field('Name', filename), edit('units', 'Units', 'text', ['mm', 'in']),
         el('div', 'field-pair'), edit('background', 'Background', 'color'));
       rendered.querySelector('.field-pair').append(edit('width', 'Width', 'number'), edit('height', 'Height', 'number'));
     } else {
@@ -60,7 +65,7 @@ export function pageProperties(panel, app) {
       }
       if (item.type === 'image') rendered.append(edit('path', 'Image path'));
       if (item.type === 'view') {
-        rendered.append(edit('viewId', 'View source', 'text', state.project.resources.view.map(({ descriptor }) => [descriptor.id, descriptor.name])));
+        rendered.append(edit('viewId', 'View source', 'text', state.project.resources.view.map((resource) => [resource.descriptor.id, resourceName(resource)])));
       }
       rendered.append(['view', 'image'].includes(item.type)
         ? edit('fit', 'Fit', 'text', ['contain', 'cover'])

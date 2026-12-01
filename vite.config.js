@@ -9,7 +9,8 @@ const lock = JSON.parse(await readFile(new URL('./package-lock.json', import.met
 const demoPath = 'demos/canopy-study';
 const demo = resolve(demoPath);
 const demoManifest = 'manifest.json';
-const demoIgnores = new Set(['.archbook', 'outputs', '.git', 'node_modules', demoManifest]);
+const demoIgnores = new Set(['.agents', '.archbook', 'outputs', '.git', 'node_modules', demoManifest]);
+const demoExport = /^(?:models\/(canopy|frame|check)\/\1\.(?:step|3dm|objects\.json)|media\/(?:views\/.*\.png|pages\/.*\.(?:png|pdf)))$/;
 
 async function inventory(root, ignored = new Set(), prefix = '') {
   const result = [];
@@ -29,7 +30,7 @@ function staticRelease() {
       server.middlewares.use('/' + demoPath, async (request, response, next) => {
         const path = new URL(request.url, 'http://localhost').pathname.slice(1);
         try {
-          const files = await inventory(demo, demoIgnores);
+          const files = (await inventory(demo, demoIgnores)).filter((path) => !demoExport.test(path));
           if (path === demoManifest) {
             response.setHeader('content-type', 'application/json');
             response.end(JSON.stringify(files));
@@ -40,7 +41,7 @@ function staticRelease() {
     },
     async writeBundle({ dir }) {
       const destination = join(dir, demoPath);
-      const files = await inventory(demo, demoIgnores);
+      const files = (await inventory(demo, demoIgnores)).filter((path) => !demoExport.test(path));
       for (const path of files) {
         const target = join(destination, path);
         await mkdir(dirname(target), { recursive: true });

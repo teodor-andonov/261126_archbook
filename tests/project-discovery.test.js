@@ -81,6 +81,6 @@ test('legacy initialization recovers from a failed descriptor write and follows 
   const initialized = await initializeWorkingView(partial);
   assert.equal(initialized.resources.view.length, 1);
   assert.equal(initialized.project.defaultViewId, id);
-  await rename(join(root, 'media/views/working.view.json'), join(root, 'media/views/moved.view.json'));
+  await rename(join(root, 'media/views/working/working.view.json'), join(root, 'media/views/moved.view.json'));
   assert.equal(defaultView(await openProject(files)).id, id);
 });

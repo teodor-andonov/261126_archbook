@@ -25,7 +25,7 @@ Pushes to main run tests and build in GitHub Actions and publish dist/ to GitHub
 
 ## Work with an agent
 
-Open a trusted project in Archbook and give the agent access to that folder. The agent edits project files directly and publishes JSON requests under .archbook/requests/; the open PWA executes supported operations and writes matching results under .archbook/results/ and exports under outputs/. Requests can execute project model code, so share write access only with trusted agents. No standalone Archbook runtime is required.
+Open a trusted project in Archbook and give the agent access to that folder. The agent edits project files directly and publishes JSON requests under .agents/requests/; the open PWA executes supported operations and writes matching results under .agents/results/ and saves exports beside the Model, View or Page descriptor. Requests can execute project model code, so share write access only with trusted agents. No standalone Archbook runtime is required.
 
 New projects and demo copies include the Archbook skill. For existing projects, run **Update Archbook agent skill** in Commands. See the [walkthrough and request example](docs/archive/261130_review-guide.md) for practical usage.
 

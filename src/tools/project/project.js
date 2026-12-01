@@ -52,6 +52,19 @@ export async function openProject(files) {
   return project;
 }
 
+export const resourceName = ({ path }) => path.endsWith('/model.json')
+  ? parentPath(path).split('/').at(-1)
+  : path.split('/').at(-1).replace(/\.(view|page)\.json$/, '');
+
+export function resourcePath(project, type, name) {
+  const preferred = name.trim().replace(/[^a-z0-9_-]+/gi, '-').replace(/^-+|-+$/g, '') || type;
+  const root = 'media/' + type + 's';
+  const occupied = new Set(project.tree.map(({ path }) => path.toLowerCase()));
+  let stem = preferred;
+  for (let suffix = 2; occupied.has(joinPath(root, stem).toLowerCase()); suffix++) stem = preferred + '-' + suffix;
+  return joinPath(root, stem, stem + '.' + type + '.json');
+}
+
 export async function initializeWorkingView(project) {
   if (project.project.defaultViewId !== undefined) return project;
   const { files } = project;
@@ -62,10 +75,7 @@ export async function initializeWorkingView(project) {
   const existing = project.resources.view.filter(({ descriptor }) => descriptor.id === view.id);
   if (existing.length > 1) throw new Error('Working View ID is ambiguous.');
   if (!existing.length) {
-    const occupied = new Set(project.tree.map(({ path }) => path.toLowerCase()));
-    let path = 'media/views/working.view.json';
-    for (let suffix = 2; occupied.has(path); suffix++) path = 'media/views/working-' + suffix + '.view.json';
-    await writeJSON(files, path, view);
+    await writeJSON(files, resourcePath(project, 'view', 'working'), view);
   }
   await saveDraft(files, 'project.json', original, JSON.stringify({ ...descriptor, defaultViewId: view.id }, null, 2) + '\n');
   return openProject(files);
@@ -74,13 +84,13 @@ export async function initializeWorkingView(project) {
 export async function createProject(files, name, skillFiles) {
   if (!name?.trim()) throw new Error('A project name is required.');
   if ((await files.list('.')).length) throw new Error('Choose an empty folder for the new project.');
-  for (const path of ['models', 'media/views', 'media/pages', 'media/assets', 'documents', 'references', 'outputs']) {
+  for (const path of ['models', 'media/views', 'media/pages', 'media/assets', 'documents', 'references']) {
     await files.mkdir(path);
   }
   for (const [path, content] of Object.entries(skillFiles)) await files.write(path, content);
   const id = crypto.randomUUID();
   const view = workingView(id);
-  await writeJSON(files, 'media/views/working.view.json', view);
+  await writeJSON(files, 'media/views/working/working.view.json', view);
   await writeJSON(files, 'project.json', {
     schemaVersion: 1, id, name: name.trim(), units: 'mm', upAxis: 'Z', defaultViewId: view.id,
   });
@@ -115,7 +125,8 @@ export async function transferProjectEntry(project, source, target, duplicate) {
     if (nestedModels.length && !target.startsWith('models/')) throw new Error('Keep model packages inside models/.');
     await copyTree(files, files, source, target);
     if (duplicate) {
-      for (const { path, descriptor } of nestedModels) {
+      const nestedResources = Object.values(project.resources).flat().filter(({ path }) => path.startsWith(source + '/'));
+      for (const { path, descriptor } of [...nestedModels, ...nestedResources]) {
         await writeJSON(files, target + path.slice(source.length), { ...descriptor, id: crypto.randomUUID() });
       }
     }
@@ -136,7 +147,7 @@ export async function saveDraft(files, path, original, updated) {
   await files.write(path, updated);
 }
 
-export async function newModel(project, folder, name, engine) {
+export async function newModel(project, folder, engine) {
   const { files } = project;
   projectPath(folder);
   const base = joinPath('models', folder);
@@ -145,7 +156,7 @@ export async function newModel(project, folder, name, engine) {
   const id = crypto.randomUUID();
   const expression = engine === 'smlib' ? 'cad.Box(100, 100, 100)' : 'cad.makeBaseBox(100, 100, 100)';
   await files.write(joinPath(base, 'main.js'), 'export function build({ cad }) {\n  return [{ id: "solid", name: "Solid", shape: ' + expression + ' }];\n}\n');
-  await writeJSON(files, joinPath(base, 'model.json'), { schemaVersion: 1, id, name, engine, entry: 'main.js' });
+  await writeJSON(files, joinPath(base, 'model.json'), { schemaVersion: 1, id, name: base.split('/').at(-1), engine, entry: 'main.js' });
   return id;
 }
 

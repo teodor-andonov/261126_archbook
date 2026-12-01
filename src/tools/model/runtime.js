@@ -1,8 +1,7 @@
-import { byId, sourcePath } from '../project/project.js';
+import { byId, resourceName, sourcePath } from '../project/project.js';
 import { joinPath, listTree, parentPath, readJSON, writeJSON } from '../project/files.js';
 
 const digest = async (value) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', value))).join('.');
-const cleanName = (id) => id.replace(/[^a-z0-9_-]/gi, '_');
 
 async function modelSource(project, model) {
   const { files } = project;
@@ -122,7 +121,9 @@ export function createRuntime(initialProject, createWorker, compile, notify = ()
     const checkTicket = () => {
       if (s.ticket !== ticket) throw new Error('Build was cancelled or superseded.');
     };
+    const report = (progress) => { if (s.ticket === ticket) notify(id, { progress }); };
     announce(id, { status: 'building', error: undefined });
+    report({ phase: upstream.length ? 'Checking dependencies' : 'Reading source' });
     try {
       for (const target of upstream) {
         const current = state(target).scope === null && await fresh(target);
@@ -149,7 +150,7 @@ export function createRuntime(initialProject, createWorker, compile, notify = ()
       const reuse = !force && s.worker && scope === s.scope && source.revision === s.revision && JSON.stringify(versions) === JSON.stringify(s.inputs);
       let result;
       if (reuse) {
-        result = await s.worker.run('preview', { tolerance });
+        result = await s.worker.run('preview', { tolerance }, report);
       } else {
         const code = d.entry ? await compile(source, d.entry) : undefined;
         if (s.ticket !== ticket) throw new Error('Build was cancelled or superseded.');
@@ -160,9 +161,10 @@ export function createRuntime(initialProject, createWorker, compile, notify = ()
           upAxis: project.project.upAxis ?? 'Z', parameters: source.parameters,
           assignments: source.assignments, bytes: source.bytes, companions: source.companions,
           stepCompanion: source.stepCompanion,
-        });
+        }, report);
       }
       if (s.ticket !== ticket) throw new Error('Build was cancelled or superseded.');
+      report({ phase: 'Publishing result' });
       const current = await modelSource(project, byId(project, 'model', id));
       if (s.ticket !== ticket) throw new Error('Build was cancelled or superseded.');
       if (source.revision !== current.revision) throw new Error('Model source changed during the build. Rebuild again.');
@@ -223,7 +225,15 @@ export function createRuntime(initialProject, createWorker, compile, notify = ()
       const worker = s.worker;
       const result = await worker.run(format, {});
       if (s.worker !== worker || !await fresh(id)) throw new Error('The model changed during export. Rebuild and try again.');
-      const base = joinPath('outputs', cleanName(id));
+      const model = byId(project, 'model', id);
+      const { descriptor } = model;
+      const authored = new Set([descriptor.file, descriptor.stepCompanion?.step, descriptor.stepCompanion?.objects,
+        ...Object.values(descriptor.companions ?? {})].filter(Boolean).map((path) => sourcePath(model, path).toLowerCase()));
+      const preferred = sourcePath(model, resourceName(model));
+      const conflicts = (base) => authored.has((base + '.' + format).toLowerCase()) ||
+        (format === 'step' && authored.has((base + '.objects.json').toLowerCase()));
+      let base = preferred;
+      for (let suffix = 1; conflicts(base); suffix++) base = preferred + '-export' + (suffix === 1 ? '' : '-' + suffix);
       const path = base + '.' + format;
       const artifacts = [path];
       let sidecar;
@@ -238,7 +248,7 @@ export function createRuntime(initialProject, createWorker, compile, notify = ()
         const checksum = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(result.data));
         const geometrySha256 = Array.from(new Uint8Array(checksum), (byte) => byte.toString(16).padStart(2, '0')).join('');
         sidecar = {
-          schemaVersion: 2, modelId: id, geometry: cleanName(id) + '.step', geometrySha256, objects,
+          schemaVersion: 2, modelId: id, geometry: path.split('/').at(-1), geometrySha256, objects,
           nonGeometricObjects: [...records.values()],
         };
       }

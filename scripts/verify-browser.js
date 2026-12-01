@@ -72,13 +72,13 @@ try {
     }, directory);
     assert.match(files.guidance, /\.agents\/skills\/archbook\/SKILL\.md/);
     assert.match(files.skill, /model\.buildAll/);
-    assert.match(files.requests, /\.archbook\/requests\//);
-    assert.match(files.requests, /\.archbook\/results\//);
+    assert.match(files.requests, /\.agents\/requests\//);
+    assert.match(files.requests, /\.agents\/results\//);
   }
   async function submit(operations, id = crypto.randomUUID()) {
     await page.evaluate(async ({ operations, id }) => {
       const root = await navigator.storage.getDirectory();
-      const archbook = await root.getDirectoryHandle('.archbook', { create: true });
+      const archbook = await root.getDirectoryHandle('.agents', { create: true });
       const requests = await archbook.getDirectoryHandle('requests', { create: true });
       const file = await requests.getFileHandle(id + '.json', { create: true });
       const stream = await file.createWritable();
@@ -88,7 +88,7 @@ try {
     return id;
   }
   async function requestResult(id) {
-    const path = '.archbook/results/' + id + '.json';
+    const path = '.agents/results/' + id + '.json';
     const deadline = performance.now() + 30000;
     while (performance.now() < deadline) {
       const result = await projectFile(path).then(JSON.parse, () => null).catch((error) => {
@@ -141,7 +141,7 @@ try {
   await waitStatus(/Opened Canopy Study/);
   await verifySkill();
   const { defaultViewId } = JSON.parse(await projectFile('project.json'));
-  const workingPath = 'media/views/working.view.json';
+  const workingPath = 'media/views/working/working.view.json';
   const working = JSON.parse(await projectFile(workingPath));
   assert.equal(defaultViewId, working.id);
   assert.equal(working.models, 'all');
@@ -201,12 +201,11 @@ try {
   for (const [id, count] of [['canopy', 4], ['frame', 2]]) {
     await model.getByLabel('Active model').selectOption(id);
     await model.getByRole('button', { name: 'Rebuild', exact: true }).click();
-    if (id === 'canopy') await page.getByRole('button', { name: 'Run trusted project code' }).click();
     await waitStatus(new RegExp(id + '.*' + count + ' objects'));
     for (const [label, extension] of [['STEP', 'step'], ['3DM', '3dm']]) {
       await model.getByRole('button', { name: 'Export model' }).click();
       await page.getByRole('menuitem', { name: 'Export ' + label }).click();
-      await waitStatus(new RegExp('Wrote outputs/' + id + '\\.' + extension));
+      await waitStatus(new RegExp('Wrote models/' + id + '/' + id + '\\.' + extension));
     }
   }
   await model.getByRole('button', { name: 'Build All' }).click();
@@ -221,7 +220,7 @@ try {
   await waitStatus(/canopy.*4 objects/);
   assert.notEqual(JSON.parse(await projectFile(depthPath)).depth, 34);
   await model.getByRole('button', { name: 'Save', exact: true }).click();
-  await waitStatus(/Saved parameters for Canopy study/);
+  await waitStatus(/Saved parameters for canopy/);
   assert.equal(JSON.parse(await projectFile('models/canopy/parameters.json')).depth, 34);
   await page.getByRole('tab', { name: 'Project Explorer', exact: true }).click();
   await command('Open Object Explorer');
@@ -298,7 +297,7 @@ try {
       assert.equal(JSON.parse(await projectFile(workingPath)).style.backgroundOpacity ?? 1, before);
       assert(Math.abs(await backgroundAlpha() - before * 255) <= 1);
       await inspector.getByRole('button', { name: 'Save', exact: true }).click();
-      await waitStatus(/Saved Working View/);
+      await waitStatus(/Saved working/);
       await page.waitForFunction(({ canvas, value }) => {
         const gl = canvas.getContext('webgl2');
         const pixel = new Uint8Array(4);
@@ -322,7 +321,7 @@ try {
   await opacity.press('Tab');
   await inspector.getByRole('button', { name: 'Save', exact: true }).click();
   await inspector.locator('.save-status').waitFor({ state: 'hidden' });
-  await waitStatus(/Saved Working View/);
+  await waitStatus(/Saved working/);
   await opacity.fill('0.1');
   await opacity.press('Tab');
   await inspector.locator('.save-status').filter({ hasText: 'Unsaved' }).waitFor();
@@ -338,7 +337,7 @@ try {
   const viewCanvas = viewPanel.getByLabel('View canvas');
   await inspector.getByRole('heading', { name: 'View', exact: true }).waitFor();
   assert.equal(await viewPanel.getByLabel('Projection').count(), 0);
-  const viewPath = 'media/views/overview.view.json';
+  const viewPath = 'media/views/overview/overview.view.json';
   const originalView = JSON.parse(await projectFile(viewPath));
   const viewBounds = await viewCanvas.boundingBox();
   await viewCanvas.hover({ position: { x: viewBounds.width / 2, y: viewBounds.height / 2 } });
@@ -346,7 +345,7 @@ try {
   await viewPanel.getByRole('button', { name: 'Save', exact: true }).waitFor();
   assert.deepEqual(JSON.parse(await projectFile(viewPath)).camera, originalView.camera);
   await viewPanel.getByRole('button', { name: 'Save', exact: true }).click();
-  await waitStatus(/Saved Canopy overview/);
+  await waitStatus(/Saved overview/);
   assert.notDeepEqual(JSON.parse(await projectFile(viewPath)).camera, originalView.camera);
   const annotationCanvas = viewPanel.locator('.viewer-overlay');
   const annotationImage = () => imageHash(annotationCanvas);
@@ -405,7 +404,7 @@ try {
   assert.deepEqual(JSON.parse(await projectFile(viewPath)).annotations, originalView.annotations);
   await inspector.getByRole('button', { name: 'Save', exact: true }).click();
   await inspector.locator('.save-status').waitFor({ state: 'hidden' });
-  await waitStatus(/Saved Canopy overview/);
+  await waitStatus(/Saved overview/);
   const annotations = JSON.parse(await projectFile(viewPath)).annotations;
   assert.equal(annotations.length, originalView.annotations.length + 4);
   assert.deepEqual(annotations.slice(0, 2), originalView.annotations);
@@ -415,11 +414,12 @@ try {
   await page.locator('.form-dialog').getByLabel('Width in pixels').fill('1000');
   await page.locator('.form-dialog').getByLabel('Height in pixels').fill('800');
   await page.locator('.form-dialog').getByRole('button', { name: 'Export', exact: true }).click();
-  await waitStatus(/Wrote outputs\/overview\.png/);
+  await waitStatus(/Wrote media\/views\/overview\/overview\.png/);
   const exportedView = () => page.evaluate(async () => {
     const root = await navigator.storage.getDirectory();
-    const outputs = await root.getDirectoryHandle('outputs');
-    const file = await (await outputs.getFileHandle('overview.png')).getFile();
+    const views = await (await root.getDirectoryHandle('media')).getDirectoryHandle('views');
+    const folder = await views.getDirectoryHandle('overview');
+    const file = await (await folder.getFileHandle('overview.png')).getFile();
     return new Uint8Array(await file.arrayBuffer()).toBase64();
   });
   const selectedExport = await exportedView();
@@ -434,10 +434,11 @@ try {
     { command: 'view.export', viewId: defaultViewId, width: 640, height: 480 },
   ]));
   assert.equal(alphaResult.status, 'succeeded', JSON.stringify(alphaResult));
-  const alpha = await page.evaluate(async (id) => {
+  const alpha = await page.evaluate(async () => {
     const root = await navigator.storage.getDirectory();
-    const output = await root.getDirectoryHandle('outputs');
-    const file = await (await output.getFileHandle(id.replace(/[^a-zA-Z0-9._-]/g, '_') + '.png')).getFile();
+    const views = await (await root.getDirectoryHandle('media')).getDirectoryHandle('views');
+    const folder = await views.getDirectoryHandle('working');
+    const file = await (await folder.getFileHandle('working.png')).getFile();
     const image = await createImageBitmap(file);
     const canvas = document.createElement('canvas');
     canvas.width = image.width;
@@ -445,7 +446,7 @@ try {
     const context = canvas.getContext('2d');
     context.drawImage(image, 0, 0);
     return context.getImageData(0, 0, 1, 1).data[3];
-  }, defaultViewId);
+  });
   assert(Math.abs(alpha - 128) <= 1);
   await command('Open saved page');
   await page.locator('.form-dialog select').selectOption('study');
@@ -455,7 +456,7 @@ try {
   const sheet = pagePanel.locator('canvas');
   const pageInspector = page.locator('[data-panel=inspector]');
   await pageInspector.getByRole('heading', { name: 'Page', exact: true }).waitFor();
-  assert.equal(await pageInspector.getByLabel('Name', { exact: true }).inputValue(), 'Canopy Study');
+  assert.equal(await pageInspector.getByLabel('Name', { exact: true }).inputValue(), 'study');
   assert.equal(await pagePanel.getByLabel('Name', { exact: true }).count(), 0);
   const bounds = await sheet.boundingBox();
   const titlePoint = { x: bounds.width * 20 / 297, y: bounds.height * 16 / 210 };
@@ -467,23 +468,23 @@ try {
   const title = pageInspector.getByLabel('Text', { exact: true });
   await title.fill('Canopy study / review');
   await title.press('Tab');
-  assert.equal(JSON.parse(await projectFile('media/pages/study.page.json')).elements[0].text, 'Canopy study');
+  assert.equal(JSON.parse(await projectFile('media/pages/study/study.page.json')).elements[0].text, 'Canopy study');
   await pagePanel.getByRole('button', { name: 'Save', exact: true }).click();
-  await waitStatus(/Saved Canopy Study/);
-  assert.equal(JSON.parse(await projectFile('media/pages/study.page.json')).elements[0].text, 'Canopy study / review');
+  await waitStatus(/Saved study/);
+  assert.equal(JSON.parse(await projectFile('media/pages/study/study.page.json')).elements[0].text, 'Canopy study / review');
   await page.mouse.move(bounds.x + titlePoint.x, bounds.y + titlePoint.y);
   await page.mouse.down();
   await page.mouse.move(bounds.x + titlePoint.x + 12, bounds.y + titlePoint.y + 10, { steps: 4 });
   await page.mouse.up();
   await command('Refresh project from disk');
-  assert.equal(JSON.parse(await projectFile('media/pages/study.page.json')).elements[0].x, 12);
+  assert.equal(JSON.parse(await projectFile('media/pages/study/study.page.json')).elements[0].x, 12);
   await pagePanel.getByRole('button', { name: 'Save', exact: true }).click();
   await pagePanel.locator('.save-status').waitFor({ state: 'hidden' });
-  await waitStatus(/Saved Canopy Study/);
-  assert(JSON.parse(await projectFile('media/pages/study.page.json')).elements[0].x > 12);
+  await waitStatus(/Saved study/);
+  assert(JSON.parse(await projectFile('media/pages/study/study.page.json')).elements[0].x > 12);
   await page.getByRole('tab', { name: 'Project Explorer', exact: true }).click();
   await verifyToolbar('project');
-  await page.locator('[data-panel=project] [title="media/pages/study.page.json"]').click();
+  await page.locator('[data-panel=project] [title="media/pages/study/study.page.json"]').click();
   await pageInspector.getByRole('heading', { name: 'Page', exact: true }).waitFor();
   await page.getByRole('tab', { name: 'Object Explorer', exact: true }).click();
   await page.locator('[data-panel=objects]').getByRole('button', { name: 'Support 2', exact: true }).click();
@@ -493,7 +494,7 @@ try {
   for (const format of ['png', 'pdf']) {
     await pagePanel.getByRole('button', { name: 'Export page', exact: true }).click();
     await page.getByRole('menuitem', { name: format.toUpperCase(), exact: true }).click();
-    await waitStatus(new RegExp('Wrote outputs/study\\.' + format));
+    await waitStatus(new RegExp('Wrote media/pages/study/study\\.' + format));
   }
   await page.screenshot({ path: artifact + '/page-editor.png' });
   await page.getByRole('tab', { name: 'Object Explorer', exact: true }).hover();
@@ -502,8 +503,11 @@ try {
   for (const file of ['canopy.3dm', 'frame.3dm', 'canopy.objects.json', 'frame.objects.json', 'overview.png', 'study.png', 'study.pdf']) {
     const bytes = new Uint8Array(await page.evaluate(async (name) => {
       const root = await navigator.storage.getDirectory();
-      const outputs = await root.getDirectoryHandle('outputs');
-      const file = await (await outputs.getFileHandle(name)).getFile();
+      const stem = name.split('.')[0];
+      const path = stem === 'overview' ? ['media', 'views', stem] : stem === 'study' ? ['media', 'pages', stem] : ['models', stem];
+      let folder = root;
+      for (const directory of path) folder = await folder.getDirectoryHandle(directory);
+      const file = await (await folder.getFileHandle(name)).getFile();
       return Array.from(new Uint8Array(await file.arrayBuffer()));
     }, file));
     if (file.endsWith('.3dm')) {
@@ -541,7 +545,7 @@ try {
   await command('Open project folder');
   await waitStatus(/Opened Canopy Study/);
   assert.match(await projectFile(sourcePath), /external review/);
-  assert.equal(JSON.parse(await projectFile('media/pages/study.page.json')).elements[0].text, 'Canopy study / review');
+  assert.equal(JSON.parse(await projectFile('media/pages/study/study.page.json')).elements[0].text, 'Canopy study / review');
   const stale = await requestResult(await submit([{ command: 'model.export', modelId: 'canopy', format: 'step' }]));
   assert.equal(stale.status, 'failed');
   assert.match(stale.error.message, /Rebuild/);
@@ -559,10 +563,10 @@ try {
   assert.equal(agent.status, 'succeeded', JSON.stringify(agent));
   assert.equal(agent.results[1].count, 4);
   assert.equal(agent.results[2].matching, 4);
-  assert.deepEqual(agent.results[3].artifacts, ['outputs/canopy.step', 'outputs/canopy.objects.json']);
-  const stepSidecar = JSON.parse(await projectFile('outputs/canopy.objects.json'));
+  assert.deepEqual(agent.results[3].artifacts, ['models/canopy/canopy.step', 'models/canopy/canopy.objects.json']);
+  const stepSidecar = JSON.parse(await projectFile('models/canopy/canopy.objects.json'));
   assert.equal(stepSidecar.schemaVersion, 2);
-  assert.equal(stepSidecar.geometrySha256, createHash('sha256').update(await projectFile('outputs/canopy.step')).digest('hex'));
+  assert.equal(stepSidecar.geometrySha256, createHash('sha256').update(await projectFile('models/canopy/canopy.step')).digest('hex'));
   assert(stepSidecar.objects.every(({ key, record }) => key && record.id));
   await page.screenshot({ path: artifact + '/agent-request-offline.png' });
   await context.setOffline(false);

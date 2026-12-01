@@ -1,3 +1,5 @@
+import { Compartment } from '@codemirror/state';
+import { resourceName } from '../tools/project/project.js';
 import {
   Box, CircleStop, Copy, Download,
   Eye, EyeOff, File, FileCode, FileText, Focus, Folder, FolderOpen, FolderPlus,
@@ -300,8 +302,12 @@ function viewer(panel, app) {
     cameraSignature = undefined;
     displaySignature = undefined;
     stage.connectControls();
+    stage.canvas.tabIndex = 0;
     frame.replaceChildren(stage.canvas, overlay, banner);
-    stage.canvas.onpointerdown = (event) => { start = [event.clientX, event.clientY]; };
+    stage.canvas.onpointerdown = (event) => {
+      stage.canvas.focus({ preventScroll: true });
+      start = [event.clientX, event.clientY];
+    };
     stage.canvas.onpointerup = (event) => {
       if (event.button || !start || Math.hypot(event.clientX - start[0], event.clientY - start[1]) > 5) return;
       const append = event.ctrlKey || event.metaKey || event.shiftKey;
@@ -332,7 +338,7 @@ function viewer(panel, app) {
       activeRevision = state.viewerViewRevision;
       stage.setCamera(camera); stage.onChange(overlayNow);
     }
-    const options = available.map(({ descriptor }) => [descriptor.name, descriptor.id]);
+    const options = available.map((resource) => [resourceName(resource), resource.descriptor.id]);
     if (!saved) options.unshift(['Working View', '']);
     const nextOptions = JSON.stringify(options);
     if (nextOptions !== viewOptions) {
@@ -375,7 +381,20 @@ function editor(panel, app) {
   const reload = iconButton(RefreshCw, 'Reload source file', () => app.run('editor.reload'));
   const close = iconButton(X, 'Close source file', () => app.run('editor.close'));
   const save = panelSave(app, () => local.file);
-  panel.append(toolbar(save.button, open, reload, close), host, status);
+  const wrapSetting = new Compartment();
+  const wrapKey = 'archbook:editor-wrap';
+  let wrapped = false;
+  try { wrapped = localStorage.getItem(wrapKey) === 'true'; } catch {}
+  const wrap = button('Word Wrap', () => app.run('editor.wrap'));
+  const wrapExtension = () => wrapped ? EditorView.lineWrapping : [];
+  local.toggleWrap = () => {
+    wrapped = !wrapped;
+    try { localStorage.setItem(wrapKey, String(wrapped)); } catch {}
+    wrap.setAttribute('aria-pressed', wrapped);
+    view?.dispatch({ effects: wrapSetting.reconfigure(wrapExtension()) });
+  };
+  wrap.setAttribute('aria-pressed', wrapped);
+  panel.append(toolbar(save.button, open, reload, close, wrap), host, status);
   let active;
   let view;
   let syncing = false;
@@ -383,7 +402,7 @@ function editor(panel, app) {
     const file = local.file;
     save.update();
     open.disabled = !app.state.project;
-    reload.disabled = close.disabled = !file;
+    reload.disabled = close.disabled = wrap.disabled = !file;
     if (active !== file) {
       const sameFile = active?.path === file?.path;
       const focused = sameFile && view?.hasFocus;
@@ -401,7 +420,7 @@ function editor(panel, app) {
           return value;
         };
         view = new EditorView({ parent: host, doc: file.draft, extensions: [
-          basicSetup, codeColors, language, EditorView.updateListener.of((change) => {
+          basicSetup, codeColors, language, wrapSetting.of(wrapExtension()), EditorView.updateListener.of((change) => {
             if (!change.docChanged || syncing) return;
             file.draft = change.state.doc.toString();
             app.markDraft(file, file.path, serialize);
@@ -468,9 +487,9 @@ function modelControls(panel, app) {
       save.update();
       rendered = undefined;
     }
-    const signature = JSON.stringify([descriptor, project.models.map(({ descriptor }) => [descriptor.id, descriptor.name])]);
+    const signature = JSON.stringify([descriptor, project.models.map((resource) => [resource.descriptor.id, resourceName(resource)])]);
     if (rendered?.signature !== signature || rendered?.parameters !== local.entry?.draft) {
-      const kind = select(project.models.map(({ descriptor }) => [descriptor.id, descriptor.name]), id);
+      const kind = select(project.models.map((resource) => [resource.descriptor.id, resourceName(resource)]), id);
       kind.onchange = async () => { await run('model.activate', kind.value); kind.value = state.activeModel; };
       controls.replaceChildren(group('Model', field('Active model', kind), status));
       if (local.entry) {
@@ -492,7 +511,7 @@ function modelControls(panel, app) {
             const value = number ? control.valueAsNumber : definition.type === 'boolean' ? control.checked : control.value;
             if (value === entry.draft[definition.id]) return;
             entry.draft[definition.id] = value;
-            app.markDraft(entry, 'parameters for ' + descriptor.name);
+            app.markDraft(entry, 'parameters for ' + resourceName(model));
           };
           control.onchange = () => apply(true);
           if (!['boolean', 'enum'].includes(definition.type)) control.oninput = () => apply(false);

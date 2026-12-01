@@ -9,9 +9,10 @@ function publicRecord(modelId, record) {
 
 export function createEvaluator(importSource, exportRhino) {
   let accepted;
-  return async ({ action, payload }) => {
+  return async ({ action, payload }, report = () => {}) => {
     if (action === 'build') {
       const start = performance.now();
+      report({ phase: 'Loading model inputs' });
       const engine = payload.engine === 'rhino' ? undefined : await modelEngine(payload.engine);
       const previous = accepted;
       let records;
@@ -28,7 +29,8 @@ export function createEvaluator(importSource, exportRhino) {
             inputs[name].geometry[id] = await engine.importStep(step);
           }
         }
-        records = await source.build({ cad: engine.cad, parameters: payload.parameters, assignments: payload.assignments, inputs, scope: payload.scope });
+        report({ phase: 'Computing geometry' });
+        records = await source.build({ report: (phase, done, total) => report({ phase: String(phase), done, total }), cad: engine.cad, parameters: payload.parameters, assignments: payload.assignments, inputs, scope: payload.scope });
       } else {
         if (payload.stepCompanion) companions = await readStepCompanion(payload.stepCompanion);
         records = await readRhino(payload.bytes, payload.units, payload.upAxis, companions);
@@ -44,7 +46,7 @@ export function createEvaluator(importSource, exportRhino) {
       if (new Set(records.map(({ id }) => id)).size !== records.length) throw new Error('Duplicate object IDs in model: ' + payload.id);
       const computeMs = performance.now() - start;
       const next = { records, engine, payload, companions };
-      const preview = previewRecords(next, payload.tolerance);
+      const preview = previewRecords(next, payload.tolerance, report);
       accepted = next;
       for (const { shape } of previous?.records ?? []) {
         if (shape?.dispose) shape.dispose();
@@ -56,7 +58,7 @@ export function createEvaluator(importSource, exportRhino) {
       };
     }
     if (!accepted) throw new Error('Build the model first.');
-    if (action === 'preview') return previewRecords(accepted, payload.tolerance);
+    if (action === 'preview') return previewRecords(accepted, payload.tolerance, report);
     if (action === 'geometry') {
       if (!accepted.engine) return accepted.companions;
       const result = {};
@@ -89,11 +91,15 @@ export function createEvaluator(importSource, exportRhino) {
   };
 }
 
-function previewRecords(result, tolerance) {
+function previewRecords(result, tolerance, report) {
   const start = performance.now();
-  const records = result.records.map((record) => ({
-    ...publicRecord(result.payload.id, record),
-    parts: record.shape ? [result.engine.mesh(record.shape, tolerance)] : record.parts ?? [],
-  }));
+  const total = result.records.length;
+  const previewProgress = (done) => report({ phase: 'Preparing preview', done, total });
+  previewProgress(0);
+  const records = result.records.map((record, index) => {
+    const parts = record.parts ?? (record.shape ? [result.engine.mesh(record.shape, tolerance)] : []);
+    if ((index + 1) % 250 === 0) previewProgress(index + 1);
+    return { ...publicRecord(result.payload.id, record), parts };
+  });
   return { records, tessellationMs: performance.now() - start };
 }

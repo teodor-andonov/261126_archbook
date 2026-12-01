@@ -183,10 +183,10 @@ test('mixed facade geometry rebuilds, transfers, and exports as a STEP pair and 
   assert(edgePreview.lines.length > 6);
 
   const stepOutput = await runtime.exportModel('grid', 'step');
-  assert.deepEqual(stepOutput.artifacts, ['outputs/grid.step', 'outputs/grid.objects.json']);
-  assert.deepEqual((await files.list('outputs')).map(({ name }) => name).sort(), ['grid.objects.json', 'grid.step']);
+  assert.deepEqual(stepOutput.artifacts, ['models/grid/grid.step', 'models/grid/grid.objects.json']);
+  assert.deepEqual((await files.list('models/grid')).map(({ name }) => name).filter((name) => /^grid\./.test(name)).sort(), ['grid.objects.json', 'grid.step']);
   const step = await files.readText(stepOutput.path);
-  const sidecar = JSON.parse(await files.readText('outputs/grid.objects.json'));
+  const sidecar = JSON.parse(await files.readText('models/grid/grid.objects.json'));
   assert.equal(sidecar.schemaVersion, 2);
   assert.equal(sidecar.geometry, 'grid.step');
   assert.equal(sidecar.geometrySha256, createHash('sha256').update(step).digest('hex'));
@@ -203,7 +203,7 @@ test('mixed facade geometry rebuilds, transfers, and exports as a STEP pair and 
 
   const rhino = await rhinoModule();
   const rhinoOutput = await runtime.exportModel('grid', '3dm');
-  assert.deepEqual(rhinoOutput.artifacts, ['outputs/grid.3dm']);
+  assert.deepEqual(rhinoOutput.artifacts, ['models/grid/grid.3dm']);
   const document = rhino.File3dm.fromByteArray(await files.readBytes(rhinoOutput.path));
   t.after(() => document.delete());
   const objects = [...document.objects];

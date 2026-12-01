@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { requestQueue } from '../src/tools/project/request-queue.js';
 
-const requestPath = (id) => '.archbook/requests/' + id + '.json';
-const resultPath = (id) => '.archbook/results/' + id + '.json';
+const requestPath = (id) => '.agents/requests/' + id + '.json';
+const resultPath = (id) => '.agents/results/' + id + '.json';
 const operation = { command: 'test' };
 
 function harness() {
@@ -42,7 +42,7 @@ function harness() {
 
 test('the queue validates an entire batch and ignores temporary files', async () => {
   const h = harness();
-  h.data.set('.archbook/requests/publish.tmp', '{}');
+  h.data.set('.agents/requests/publish.tmp', '{}');
   const id = h.submit([operation, { command: 'unknown' }]);
   const invalid = await h.queue()();
   assert.equal(invalid.requestId, id);

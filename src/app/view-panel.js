@@ -1,3 +1,4 @@
+import { resourceName } from '../tools/project/project.js';
 import { ArrowUpRight, Box, Camera, CircleDot, Copy, Download, Eye, EyeOff, Minus, MousePointer2, Plus, Trash2, Type } from 'lucide';
 import { el, field, group, iconButton, input, jsonInput, select, toolbar } from './dom.js';
 import { showMenu } from './context-menu.js';
@@ -176,9 +177,10 @@ export function viewProperties(panel, app) {
   let modelsSignature;
   return (id, key) => {
     const { state, run } = app;
-    const view = resourceDraft(app, 'view', id).draft;
+    const entry = resourceDraft(app, 'view', id);
+    const view = entry.draft;
     const annotation = view.annotations?.find((value, index) => annotationKey(value, index) === key);
-    const models = state.project.models.map(({ descriptor }) => [descriptor.id, descriptor.name]);
+    const models = state.project.models.map((resource) => [resource.descriptor.id, resourceName(resource)]);
     const signature = JSON.stringify(models);
     if (displayed === (annotation ?? view) && rendered?.parentNode === panel && modelsSignature === signature) {
       sync();
@@ -250,7 +252,10 @@ export function viewProperties(panel, app) {
       if (annotation.object) rendered.append(el('p', 'muted', annotation.object.modelId + '/' + annotation.object.id));
       panel.replaceChildren(toolbar(iconButton(Trash2, 'Remove annotation', () => run('view.annotation.remove', id, key))), rendered);
     } else {
-      rendered = group('View', edit('Name', 'name'), bind('Projection', select(['perspective', 'orthographic']),
+      const filename = input(resourceName(entry));
+      filename.readOnly = true;
+      controls.push(() => { filename.value = resourceName(entry); });
+      rendered = group('View', field('Name', filename), bind('Projection', select(['perspective', 'orthographic']),
         () => view.camera.projection, (projection) => update({ camera: { ...view.camera, projection } })));
       const scope = bind('Model scope', select([['all', 'All models'], ['selected', 'Selected models']]),
         () => view.models === 'all' ? 'all' : 'selected',

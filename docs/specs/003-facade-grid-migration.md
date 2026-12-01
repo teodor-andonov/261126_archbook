@@ -1,6 +1,6 @@
 # 003 — Facade grid migration
 
-Status: Completed
+Status: Completed. The grid output contract was updated in [004](004-main-facade.md).
 
 ## Objective
 
