@@ -1,7 +1,7 @@
 import { Compartment } from '@codemirror/state';
 import { resourceName } from '../tools/project/project.js';
 import {
-  Box, CircleStop, Copy, Download,
+  Box, ChevronDown, ChevronRight, CircleStop, Copy, Download,
   Eye, EyeOff, File, FileCode, FileText, Focus, Folder, FolderOpen, FolderPlus,
   Layers3, Move, Play, RefreshCw, RotateCcw, Scan, SquarePlus, Trash2, X,
 } from 'lucide';
@@ -20,6 +20,7 @@ import { showMenu } from './context-menu.js';
 import { createScene, objectKey } from './scene.js';
 import { viewerSelectionColor } from './selection-highlight.js';
 import { defaultCamera, workingView } from '../tools/project/views.js';
+import { resourceDraft } from './page-drafts.js';
 import { panelSave } from './panel-save.js';
 
 function message(panel, text) {
@@ -35,7 +36,7 @@ function projectExplorer(panel, app) {
   const title = el('div', 'project-name');
   const tree = el('div', 'tree');
   panel.append(top, title, tree);
-  const collapsed = new Set(['.agents', '.archbook', 'outputs']);
+  const expanded = new Set();
   let previousProject;
   let pagePaths = new Map();
   let viewPaths = new Map();
@@ -51,18 +52,27 @@ function projectExplorer(panel, app) {
       if (modelFolders.has(path)) return run('model.activate', modelFolders.get(path));
       if (resources.has(path)) return run(resources.get(path)[0] + '.open', resources.get(path)[1]);
       if (kind === 'file') return run('editor.open', path);
-      collapsed.has(path) ? collapsed.delete(path) : collapsed.add(path);
-      drawTree(project);
-      markSelected();
+      toggle(path);
     }
 
-    tree.replaceChildren(...project.tree.filter(({ path }) => ![...collapsed].some((prefix) => path.startsWith(prefix + '/'))).map(({ path, name, kind }) => {
+    function toggle(path) {
+      expanded.has(path) ? expanded.delete(path) : expanded.add(path);
+      drawTree(project);
+      markSelected();
+      [...tree.querySelectorAll('[data-path]')].find((row) => row.dataset.path === path)?.focus();
+    }
+
+    tree.replaceChildren(...project.tree.filter(({ path }) => {
+      const parts = path.split('/');
+      return parts.slice(0, -1).every((_, index) => expanded.has(parts.slice(0, index + 1).join('/')));
+    }).map(({ path, name, kind }) => {
       const folder = kind === 'directory';
       const glyph = modelFolders.has(path) ? Box : resources.has(path) ? FileText :
-        folder ? collapsed.has(path) ? Folder : FolderOpen : /\.(js|json|mjs)$/.test(path) ? FileCode : File;
+        folder ? expanded.has(path) ? FolderOpen : Folder : /\.(js|json|mjs)$/.test(path) ? FileCode : File;
       const entry = button(name, (event) => {
         run('selection.resource', path);
-        if ((folder && !modelFolders.has(path)) || event.detail === 0) open(path, kind);
+        if (folder && !modelFolders.has(path)) return toggle(path);
+        if (event.detail === 0) open(path, kind);
       }, 'tree-entry');
       entry.prepend(icon(glyph));
       entry.dataset.path = path;
@@ -71,6 +81,8 @@ function projectExplorer(panel, app) {
         run('selection.resource', path);
         showMenu(entry, [
           { label: 'Open', glyph: FolderOpen, action: () => open(path, kind) },
+          ...(kind === 'file' && !/\.(3dm|png|jpe?g|pdf|wasm|zip)$/i.test(path)
+            ? [{ label: 'Open in Text Editor', glyph: FileCode, action: () => run('editor.open', path) }] : []),
           { label: 'Move or rename', glyph: Move, action: () => run('project.move', path), disabled: path === 'project.json' },
           { label: 'Duplicate', glyph: Copy, action: () => run('project.duplicate', path), disabled: path === 'project.json' },
           { label: 'Delete', glyph: Trash2, action: () => run('project.delete', path), disabled: path === 'project.json' },
@@ -85,9 +97,18 @@ function projectExplorer(panel, app) {
         event.preventDefault();
         menu();
       };
+      if (folder) entry.setAttribute('aria-expanded', String(expanded.has(path)));
       entry.style.paddingLeft = (6 + (path.split('/').length - 1) * 12) + 'px';
       entry.title = path;
-      return entry;
+      if (!modelFolders.has(path)) return entry;
+      const label = (expanded.has(path) ? 'Collapse ' : 'Expand ') + name;
+      const disclosure = iconButton(expanded.has(path) ? ChevronDown : ChevronRight, label, () => toggle(path));
+      disclosure.setAttribute('aria-expanded', String(expanded.has(path)));
+      const row = el('div', 'object-tree-row');
+      row.style.paddingInlineStart = entry.style.paddingLeft;
+      entry.style.paddingLeft = '0';
+      row.append(disclosure, entry);
+      return row;
     }));
   }
 
@@ -107,6 +128,7 @@ function projectExplorer(panel, app) {
     title.textContent = project?.project.name ?? 'No project open';
     for (const control of [createFolder, createModel, refresh]) control.disabled = !project;
     if (project !== previousProject) {
+      if (previousProject?.files !== project?.files) expanded.clear();
       previousProject = project;
       if (project) drawTree(project);
       else { tree.replaceChildren(); pagePaths.clear(); viewPaths.clear(); }
@@ -118,40 +140,105 @@ function projectExplorer(panel, app) {
 function objectsPanel(panel, app) {
   const { state, run, records } = app;
   const search = input('', 'search');
-  search.placeholder = 'Search names, types and groups';
-  const facet = select(['type', 'layer', 'group'], 'type');
+  search.placeholder = 'Search objects';
+  const facet = select([['layer', 'Layers'], ['group', 'Groups'], ['type', 'Types']], 'layer');
   const results = el('div', 'tree');
-  panel.append(toolbar(
-    iconButton(Eye, 'Show all objects', () => run('selection.showAll')),
-    iconButton(X, 'Clear selection', () => run('selection.clear')),
-  ), toolbar(search, facet), results);
-  const update = () => {
-    const query = search.value.trim().toLowerCase();
-    const groups = new Map();
-    for (const record of records()) {
-      const value = facet.value === 'group' ? record.groups?.join(', ') : record[facet.value];
-      const title = record.modelId + ' / ' + (value || 'Uncategorised');
-      if (query && ![title, record.id, record.name, record.type].join(' ').toLowerCase().includes(query)) continue;
-      if (!groups.has(title)) groups.set(title, []);
-      groups.get(title).push(record);
+  const expanded = new Set();
+  let projectFiles;
+  let lastSignature;
+  let lastRecords = [];
+  panel.append(toolbar(search, facet, iconButton(X, 'Clear selection', () => run('selection.clear'))), results);
+
+  function update() {
+    if (projectFiles !== state.project?.files) {
+      projectFiles = state.project?.files;
+      expanded.clear();
     }
-    results.replaceChildren(...[...groups].map(([title, entries]) => group(title, ...entries.map((record) => {
-      const active = selectedObjects(state).some((selected) => objectKey(selected) === objectKey(record));
-      const row = button(record.name ?? record.id, (event) => run('selection.set', record, event.ctrlKey || event.metaKey || event.shiftKey),
-        'tree-entry' + (active ? ' selected' : '') + (state.hidden.has(objectKey(record)) ? ' muted' : ''));
-      row.oncontextmenu = (event) => {
-        event.preventDefault();
-        if (!active) run('selection.set', record);
-        showMenu(row, [
-          { label: 'Frame selection', glyph: Focus, action: () => run('viewer.frame') },
-          { label: 'Isolate', glyph: Scan, action: () => run('selection.isolate') },
-          { label: 'Hide', glyph: EyeOff, action: () => run('selection.hide') },
-        ], event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : undefined);
-      };
-      return row;
-    }))));
-    if (!groups.size) results.append(el('p', 'empty', 'Build a model to inspect its objects.'));
-  };
+    const view = resourceDraft(app, 'view', app.editingView())?.draft;
+    const query = search.value.trim().toLowerCase();
+    const all = records();
+    const models = state.project?.models ?? [];
+    const selected = new Set(selectedObjects(state).map(objectKey));
+    const hidden = new Set((view?.hidden ?? [...state.hidden]).map((value) =>
+      typeof value === 'string' ? value : objectKey(value)));
+    const modelScope = Array.isArray(view?.models) ? new Set(view.models) : null;
+    const signature = JSON.stringify([query, facet.value, models.map(resourceName), [...expanded],
+      [...selected], [...hidden], view?.models]);
+    if (signature === lastSignature && all.length === lastRecords.length &&
+        all.every((record, index) => record === lastRecords[index])) return;
+    lastSignature = signature;
+    lastRecords = all;
+    const modelRecords = new Map();
+    for (const record of all) {
+      if (!modelRecords.has(record.modelId)) modelRecords.set(record.modelId, []);
+      modelRecords.get(record.modelId).push(record);
+    }
+    const shown = (record) => (!modelScope || modelScope.has(record.modelId)) && !hidden.has(objectKey(record));
+    const previousControl = results.contains(document.activeElement) ? document.activeElement.dataset.control : null;
+
+    function row(label, key, depth, entries, options = {}) {
+      const { children, record, modelId, members = entries } = options;
+      const open = Boolean(query) || expanded.has(key);
+      const visible = modelId && view ? !modelScope || modelScope.has(modelId) : members.some(shown);
+      const wrap = el('div', 'object-tree-row');
+      wrap.style.paddingInlineStart = (depth * 12) + 'px';
+      const name = record ? button(label, (event) => run('selection.set', record, event.ctrlKey || event.metaKey || event.shiftKey), 'tree-entry') :
+        button(label, () => { expanded.has(key) ? expanded.delete(key) : expanded.add(key); update(); }, 'tree-entry');
+      name.dataset.control = key;
+      name.title = label;
+      if (record && selected.has(objectKey(record))) name.classList.add('selected');
+      if (!record) {
+        name.prepend(icon(open ? ChevronDown : ChevronRight));
+        name.setAttribute('aria-expanded', String(open));
+      }
+      const eyeLabel = (visible ? 'Hide ' : 'Show ') + label;
+      const eye = iconButton(visible ? Eye : EyeOff, eyeLabel, () => run('view.visibility', members, !visible, modelId));
+      eye.dataset.control = key + ':visibility';
+      eye.disabled = !members.length && (!modelId || !view);
+      const frame = iconButton(Focus, 'Frame ' + label, () => app.frameRecords(entries));
+      frame.disabled = !entries.some(shown);
+      wrap.append(name, eye, frame);
+      if (record) {
+        name.oncontextmenu = (event) => {
+          event.preventDefault();
+          if (!selected.has(objectKey(record))) run('selection.set', record);
+          showMenu(name, [
+            { label: 'Frame object', glyph: Focus, action: () => app.frameRecords([record]) },
+            { label: 'Isolate', glyph: Scan, action: () => run('selection.isolate') },
+            { label: eyeLabel, glyph: visible ? EyeOff : Eye, action: () => run('view.visibility', [record], !visible) },
+          ], event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : undefined);
+        };
+      }
+      return open && children ? [wrap, ...children()] : [wrap];
+    }
+
+    const rows = models.flatMap((model) => {
+      const id = model.descriptor.id;
+      const label = resourceName(model);
+      const entries = modelRecords.get(id) ?? [];
+      const groups = new Map();
+      const matching = new Map();
+      for (const record of entries) {
+        const names = facet.value === 'group' ? record.groups : [record[facet.value]];
+        for (const groupLabel of names?.some(Boolean) ? names : ['Uncategorised']) {
+          if (!groups.has(groupLabel)) groups.set(groupLabel, []);
+          groups.get(groupLabel).push(record);
+          if (query && ![label, groupLabel, record.name, record.displayName, record.type].join(' ').toLowerCase().includes(query)) continue;
+          if (!matching.has(groupLabel)) matching.set(groupLabel, []);
+          matching.get(groupLabel).push(record);
+        }
+      }
+      if (query && !matching.size) return [];
+      return row(label, JSON.stringify([id]), 0, entries, { modelId: id, children: () =>
+        [...matching].flatMap(([name, visible]) => row(name, JSON.stringify([id, facet.value, name]), 1, visible,
+          { members: groups.get(name), children: () => visible.flatMap((record) => row(record.displayName ?? record.name ?? record.id,
+            JSON.stringify([id, facet.value, name, record.id]), 2, [record], { record })) })),
+      });
+    });
+    results.replaceChildren(...rows);
+    if (!rows.length) results.append(el('p', 'empty', query ? 'No matching objects.' : 'Open a project to inspect its objects.'));
+    if (previousControl) [...results.querySelectorAll('[data-control]')].find((control) => control.dataset.control === previousControl)?.focus();
+  }
   search.oninput = update;
   facet.onchange = update;
   return update;
@@ -214,12 +301,21 @@ function inspector(root, app) {
       .filter(([name, value]) => chosen.every((record) => JSON.stringify(record.attributes[name]) === JSON.stringify(value)));
     const table = el('dl', 'properties');
     for (const [key, value] of properties) table.append(el('dt', '', key), el('dd', '', typeof value === 'string' ? value : JSON.stringify(value)));
-    const title = chosen.length === 1 ? chosen[0].name ?? chosen[0].id : chosen.length + ' objects selected';
-    panel.replaceChildren(group(title, el('p', 'muted', chosen.map(({ modelId, id }) => modelId + '/' + id).join(', ')), table));
+    const title = chosen.length === 1 ? chosen[0].displayName ?? chosen[0].name ?? chosen[0].id : chosen.length + ' objects selected';
+    panel.replaceChildren(group(title, table));
+    if (chosen.length === 1 && !chosen[0].displayName) panel.firstChild.append(el('p', 'muted', chosen[0].modelId + '/' + chosen[0].id));
     if (chosen.length === 1) {
       const record = chosen[0];
+      if (record.stepSource) {
+        const { file, entity, line } = record.stepSource;
+        const model = byId(state.project, 'model', record.modelId);
+        panel.append(group('STEP source', button(file + ' · ' + entity + ' · line ' + line,
+          () => run('editor.open', sourcePath(model, file), line))));
+      }
+      const linked = new Map(records().map((value) => [objectKey(value), value]));
       for (const [relation, refs] of Object.entries(record.relationships)) {
-        panel.append(group(relation, ...refs.map((ref) => button(ref.modelId + '/' + ref.id, () => run('selection.set', ref)))));
+        panel.append(group(relation, ...refs.map((ref) => button(linked.get(objectKey(ref))?.displayName ?? ref.modelId + '/' + ref.id,
+          () => run('selection.set', ref)))));
       }
       if (record.provenance?.file) panel.append(group('Source', button(record.provenance.file, () => {
         const model = byId(state.project, 'model', record.modelId);
@@ -306,10 +402,16 @@ function viewer(panel, app) {
     frame.replaceChildren(stage.canvas, overlay, banner);
     stage.canvas.onpointerdown = (event) => {
       stage.canvas.focus({ preventScroll: true });
-      start = [event.clientX, event.clientY];
+      start = event.button === 0 ? [event.clientX, event.clientY] : undefined;
     };
+    stage.canvas.onpointermove = (event) => {
+      if (start && Math.hypot(event.clientX - start[0], event.clientY - start[1]) > 5) start = undefined;
+    };
+    stage.canvas.onpointercancel = () => { start = undefined; };
     stage.canvas.onpointerup = (event) => {
-      if (event.button || !start || Math.hypot(event.clientX - start[0], event.clientY - start[1]) > 5) return;
+      const down = start;
+      start = undefined;
+      if (event.button || !down || Math.hypot(event.clientX - down[0], event.clientY - down[1]) > 5) return;
       const append = event.ctrlKey || event.metaKey || event.shiftKey;
       const annotationId = !append && state.viewerView && stage.pickAnnotation(event);
       if (annotationId) run('selection.view', state.viewerView, annotationId);
@@ -317,7 +419,7 @@ function viewer(panel, app) {
     };
     app.viewport = {
       snapshot: () => stage.snapshot(),
-      frame: () => { stage.frame(selectedObjects(state)); stage.onChange(overlayNow); overlayNow(); },
+      frame: (references) => { stage.frame(references); overlayNow(); },
       apply: (camera) => { stage.setCamera(camera); stage.onChange(overlayNow); overlayNow(); },
     };
     stage.onChange(overlayNow);
@@ -331,7 +433,8 @@ function viewer(panel, app) {
     const available = state.project?.resources.view ?? [];
     const all = records();
     const saved = available.find(({ descriptor }) => descriptor.id === state.viewerView)?.descriptor;
-    const camera = saved?.camera ?? defaultCamera;
+    const draft = saved ? resourceDraft(app, 'view', saved.id).draft : fallback;
+    const camera = draft.camera ?? defaultCamera;
     const signature = JSON.stringify(camera);
     if (active !== saved?.id || activeRevision !== state.viewerViewRevision || loadedProject !== state.project?.files || cameraSignature !== signature) {
       active = saved?.id; loadedProject = state.project?.files; cameraSignature = signature;
@@ -347,10 +450,11 @@ function viewer(panel, app) {
     }
     views.value = saved?.id ?? '';
     const selection = selectedObjects(state);
-    const display = JSON.stringify([saved, [...state.hidden], state.isolated, state.isolated && selection]);
+    const { camera: _camera, ...appearance } = draft;
+    const display = JSON.stringify([appearance, [...state.hidden], state.isolated, state.isolated && selection]);
     if (displaySignature !== display || displayedRecords.length !== all.length ||
         displayedRecords.some((record, index) => record !== all[index])) {
-      stage.setRecords(all, saved ?? fallback, { hidden: state.hidden, isolated: state.isolated, selection });
+      stage.setRecords(all, draft, { hidden: state.hidden, isolated: state.isolated, selection });
       displaySignature = display;
       displayedRecords = all;
     }
@@ -361,6 +465,10 @@ function viewer(panel, app) {
     banner.textContent = !state.project ? 'Open a project or load the sample from Commands.' : !all.length
       ? 'Build a model to see its geometry.' : stale.length ? 'Retained results: ' + stale.map(([id, model]) => id + ' (' + model.status + ')').join(', ') : '';
     banner.hidden = !banner.textContent;
+    if (app.pendingFrame?.panel === 'viewer') {
+      stage.frame(app.pendingFrame.references);
+      app.pendingFrame = undefined;
+    }
     overlayNow();
   };
 }
@@ -437,6 +545,12 @@ function editor(panel, app) {
       syncing = true;
       try { view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: file.draft } }); }
       finally { syncing = false; }
+    }
+    if (view && Number.isInteger(local.line)) {
+      const { from } = view.state.doc.line(Math.min(Math.max(1, local.line), view.state.doc.lines));
+      local.line = undefined;
+      view.dispatch({ selection: { anchor: from }, effects: EditorView.scrollIntoView(from, { y: 'center' }) });
+      view.focus();
     }
     const text = file ? file.path + ' · ' + app.saves.status(file) : '';
     if (status.textContent !== text) status.textContent = text;

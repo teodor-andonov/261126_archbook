@@ -4,7 +4,7 @@ import './style.css';
 import './docking/modular-studio-reference.css';
 import { createCommands, createContext } from '../core/commands.js';
 import { byId, createProject, initializeWorkingView, newModel, openProject, resourceName, resourcePath, saveDraft, sourcePath, transferProjectEntry } from '../tools/project/project.js';
-import { writeJSON } from '../tools/project/files.js';
+import { readJSON, writeJSON } from '../tools/project/files.js';
 import { requestQueue } from '../tools/project/request-queue.js';
 import { createDraftSaves } from './draft-saves.js';
 import { defaultView } from '../tools/project/views.js';
@@ -45,6 +45,7 @@ let projectWork;
 let projectLockName;
 let projectWorkLock;
 let switching = false;
+let workspaceWrites = Promise.resolve();
 const add = (id, name, execute, condition, glyph = commandIcon(id)) => commands.add(id, name, execute, condition, glyph);
 const jsonText = (value) => JSON.stringify(value, null, 2) + '\n';
 const parseJSON = (value) => JSON.parse(value.replace(/^\uFEFF/, ''));
@@ -107,7 +108,15 @@ const app = {
     return saves.save(entry).catch((error) => log('Save ' + entry.path + ': ' + error.message, 'error'));
   },
   inspectedView() {
-    return state.selection?.viewId ?? (!state.selection && editingContext === 'viewer' ? state.viewerView : null);
+    return state.selection?.viewId ?? (!state.selection ? app.editingView() : null);
+  },
+  editingView() {
+    return editingContext === 'view' ? state.activeView : state.viewerView;
+  },
+  frameRecords(references) {
+    const panel = editingContext === 'view' && state.activeView ? 'view' : 'viewer';
+    app.pendingFrame = { panel, references };
+    openPanel(panel);
   },
   records: () => [...(state.runtime?.states.values() ?? [])].flatMap(({ records }) => records),
 };
@@ -142,7 +151,7 @@ workspace = createWorkspace(outlet, panels, (stack) => {
   const panel = stack?.active;
   if (panel === focusedPanel) return;
   focusedPanel = panel;
-  if (panel && panel !== 'inspector') editingContext = panel;
+  if (['viewer', 'view'].includes(panel)) editingContext = panel;
   if (panel === 'viewer' && state.selection && state.selection.type !== 'objects') {
     context.update({ selection: null, isolated: false });
   }
@@ -154,7 +163,12 @@ workspace = createWorkspace(outlet, panels, (stack) => {
   if (panel === 'view' && state.activeView && state.selection?.viewId !== state.activeView) {
     context.update({ selection: { type: 'view', viewId: state.activeView }, isolated: false });
   }
-}, (stackId) => showPopup(true, stackId));
+}, (stackId) => showPopup(true, stackId), (layout) => {
+  const files = state.project?.files;
+  if (!files) return;
+  workspaceWrites = workspaceWrites.then(() => writeJSON(files, 'workspace.json', { schemaVersion: 1, layout }))
+    .catch((error) => log('Save workspace: ' + error.message, 'error'));
+});
 function openPanel(id, stackId) {
   workspace.activate(id, stackId);
   render();
@@ -269,6 +283,7 @@ async function openForEditing(files) {
 }
 
 function clearDrafts() {
+  app.pendingFrame = undefined;
   app.editor.file = null;
   app.modelEditor.entry = null;
   app.modelEditor.id = null;
@@ -302,7 +317,7 @@ async function detach() {
   stopMonitor = undefined;
   projectWorkLock?.abort();
   cancelBuild();
-  await Promise.allSettled([monitoring, projectWork]);
+  await Promise.allSettled([monitoring, projectWork, workspaceWrites]);
   state.runtime?.close();
 }
 
@@ -311,10 +326,18 @@ async function changeProject(project) {
   switching = true;
   try {
     await detach();
-    if (project) attach(project);
-    else {
+    if (project) {
+      let savedWorkspace;
+      if (project.tree.some(({ path, kind }) => path === 'workspace.json' && kind === 'file')) {
+        try { savedWorkspace = await readJSON(project.files, 'workspace.json'); }
+        catch (error) { log('Read workspace: ' + error.message, 'warning'); }
+      }
+      attach(project);
+      workspace.load(savedWorkspace?.schemaVersion === 1 ? savedWorkspace.layout : undefined);
+    } else {
       clearDrafts();
       context.update({ project: null, runtime: null, selection: null, activeView: null, activePage: null, activeModel: null, viewerView: null });
+      workspace.load();
     }
   } finally {
     switching = false;
@@ -688,16 +711,28 @@ add('selection.clear', 'Clear selection', () => {
 }, ready);
 add('selection.isolate', 'Isolate selected objects', () => context.update({ isolated: selectedObjects(state).length > 0 }), ready);
 add('selection.hide', 'Hide selected objects', () => {
+  if (app.editingView() && selectedObjects(state).length) {
+    return commands.run('view.visibility', selectedObjects(state), false);
+  }
   const hidden = new Set([...state.hidden, ...selectedObjects(state).map(objectKey)]);
   if (state.selection?.type === 'objects') context.update({ hidden, selection: null, isolated: false });
 }, ready);
 add('selection.showAll', 'Show all working-view objects', () => context.update({ hidden: new Set(), isolated: false }), ready);
-add('viewer.frame', 'Frame selection or model', () => app.viewport?.frame(), ready);
+add('viewer.frame', 'Frame selection or model', () => app.viewport?.frame(selectedObjects(state)), ready);
+async function discardView(previous, next) {
+  if (!previous || previous === next) return;
+  const entry = app.viewDrafts.get(previous);
+  if (!entry) return;
+  await saves.discard(entry);
+  app.viewDrafts.delete(previous);
+}
 add('viewer.view', 'Activate a saved view', async (id) => {
   if (id === undefined) id = (await ask('Activate view', [['View', select(state.project.resources.view.map((resource) => [resource.descriptor.id, resourceName(resource)]))]], 'Activate'))?.[0];
   if (id === undefined) return;
   if (id) byId(state.project, 'view', id);
-  context.update({ viewerView: id ?? defaultView(state.project)?.id ?? null, viewerViewRevision: (state.viewerViewRevision ?? 0) + 1,
+  const next = id ?? defaultView(state.project)?.id ?? null;
+  await discardView(state.viewerView, next);
+  context.update({ viewerView: next, viewerViewRevision: (state.viewerViewRevision ?? 0) + 1,
     selection: null, hidden: new Set(), isolated: false });
   openPanel('viewer');
 }, ready);
@@ -729,7 +764,7 @@ add('object.reloadAssignments', 'Reload object assignments', async () => {
   render();
 }, () => app.assignments.size > 0);
 
-async function editorOpen(path) {
+async function editorOpen(path, line) {
   if (!path) path = (await ask('Open source file', [['File', select(state.project.tree.filter(({ kind }) => kind === 'file').map(({ path }) => path))]], 'Open'))?.[0];
   if (!path) return;
   if (/\.(3dm|png|jpe?g|pdf|wasm|zip)$/i.test(path)) throw new Error('Choose a text source file.');
@@ -744,6 +779,7 @@ async function editorOpen(path) {
     }
     app.editor.file = entry;
   }
+  app.editor.line = line;
   openPanel('editor');
 }
 add('editor.open', 'Open source file', editorOpen, ready);
@@ -781,6 +817,7 @@ for (const [type, factory, active, available] of [['view', newView, 'activeView'
     if (!id) id = (await ask('Open ' + type, [[text, select(state.project.resources[type].map((resource) => [resource.descriptor.id, resourceName(resource)]))]], 'Open'))?.[0];
     if (!id) return;
     byId(state.project, type, id);
+    if (type === 'view') await discardView(state.activeView, id);
     context.update({ [active]: id, selection: type === 'page' ? { type, pageId: id } : { type, viewId: id }, isolated: false });
     openPanel(type);
   }, ready);
@@ -825,15 +862,40 @@ add('view.properties.edit', 'Edit view properties', (id, patch) => {
 add('view.camera', 'Edit view camera', (id, camera) => {
   if (!id || !camera) return;
   return commands.run('view.properties.edit', id, { camera });
-}, viewActive);
-add('view.captureVisibility', 'Capture Model Editor visibility', (id = selectedResource('view')) => {
-  if (!id) return;
-  const hidden = [...state.hidden].map((key) => {
-    const [modelId, objectId] = JSON.parse(key);
-    return { modelId, id: objectId };
-  });
-  return commands.run('view.properties.edit', id, { hidden });
+}, ready);
+add('view.captureCamera', 'Capture current camera', (id = selectedResource('view')) => {
+  const snapshot = editingContext === 'view' ? app.viewViewport?.snapshot : app.viewport?.snapshot;
+  if (snapshot) return commands.run('view.camera', id, snapshot());
 }, () => Boolean(selectedResource('view')));
+add('view.visibility', 'Set view visibility', (records, visible, modelId) => {
+  const id = app.editingView();
+  if (!id) {
+    const hidden = new Set(state.hidden);
+    for (const record of records) visible ? hidden.delete(objectKey(record)) : hidden.add(objectKey(record));
+    context.update({ hidden, isolated: false });
+    return;
+  }
+  const view = resourceDraft(app, 'view', id).draft;
+  const allModels = state.project.models.map(({ descriptor }) => descriptor.id);
+  const patch = {};
+  if (modelId || visible) {
+    const models = new Set(view.models === 'all' ? allModels : view.models);
+    if (modelId && !visible) models.delete(modelId);
+    else for (const target of modelId ? [modelId] : records.map(({ modelId }) => modelId)) models.add(target);
+    const sameModels = allModels.length === models.size && allModels.every((target) => models.has(target));
+    patch.models = sameModels ? 'all' : [...models];
+  }
+  if (!modelId) {
+    const hidden = new Map((view.hidden ?? []).map((ref) => [typeof ref === 'string' ? ref : objectKey(ref), ref]));
+    for (const { modelId, id } of records) {
+      const key = objectKey({ modelId, id });
+      if (visible) hidden.delete(key);
+      else hidden.set(key, { modelId, id });
+    }
+    patch.hidden = [...hidden.values()];
+  }
+  return commands.run('view.properties.edit', id, patch);
+}, ready);
 add('view.annotation.add', 'Add view annotation', async (id = state.activeView, data) => {
   if (!data) { openPanel('view'); queueMicrotask(() => app.viewTool?.('label')); return; }
   const annotation = { id: crypto.randomUUID(), ...data };

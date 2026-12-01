@@ -1,5 +1,5 @@
 import { resourceName } from '../tools/project/project.js';
-import { ArrowUpRight, Box, Camera, CircleDot, Copy, Download, Eye, EyeOff, Minus, MousePointer2, Plus, Trash2, Type } from 'lucide';
+import { ArrowUpRight, Box, Camera, CircleDot, Copy, Download, Eye, Minus, MousePointer2, Plus, Trash2, Type } from 'lucide';
 import { el, field, group, iconButton, input, jsonInput, select, toolbar } from './dom.js';
 import { showMenu } from './context-menu.js';
 import { resourceDraft } from './page-drafts.js';
@@ -44,7 +44,6 @@ export function buildViewPanel(panel, app) {
   let start;
   let firstPoint;
   let cameraSignature;
-  let cameraSnapshot;
   let loaded;
   let records;
   let displaySignature;
@@ -85,7 +84,9 @@ export function buildViewPanel(panel, app) {
 
   function clickCanvas(event) {
     const view = current();
-    if (!view || event.button !== 0 || !start || Math.hypot(event.clientX - start[0], event.clientY - start[1]) > 5) return;
+    const down = start;
+    start = undefined;
+    if (!view || event.button !== 0 || !down || Math.hypot(event.clientX - down[0], event.clientY - down[1]) > 5) return;
     if (tool === 'select') { run('selection.view', view.id, stage.pickAnnotation(event)); return; }
     const point = stage.annotationPosition(event);
     if (!point) return;
@@ -109,20 +110,15 @@ export function buildViewPanel(panel, app) {
     axis = up;
     stage.connectControls();
     stage.onChange(redraw);
-    stage.onNavigationEnd(() => {
-      const view = current();
-      if (!view || loaded !== view) return;
-      const camera = stage.snapshot();
-      const signature = JSON.stringify(camera);
-      if (signature === cameraSnapshot) return;
-      cameraSignature = cameraSnapshot = signature;
-      run('view.camera', view.id, camera);
-    });
+    app.viewViewport = { snapshot: () => stage.snapshot() };
     stage.canvas.tabIndex = 0;
     stage.canvas.setAttribute('aria-label', 'View canvas');
     stage.canvas.addEventListener('pointerdown', (event) => {
-      start = [event.clientX, event.clientY];
+      start = event.button === 0 ? [event.clientX, event.clientY] : undefined;
       stage.canvas.focus({ preventScroll: true });
+    });
+    stage.canvas.addEventListener('pointermove', (event) => {
+      if (start && Math.hypot(event.clientX - start[0], event.clientY - start[1]) > 5) start = undefined;
     });
     stage.canvas.addEventListener('pointerup', clickCanvas);
     stage.canvas.addEventListener('pointercancel', () => { start = undefined; });
@@ -151,7 +147,6 @@ export function buildViewPanel(panel, app) {
     if (loaded !== view || cameraSignature !== signature) {
       stage.setCamera(view.camera);
       cameraSignature = signature;
-      cameraSnapshot = JSON.stringify(stage.snapshot());
     }
     const nextRecords = app.records();
     const nextDisplay = JSON.stringify([view.models, view.style, view.hidden, view.filters, view.highlights, view.analysis]);
@@ -164,6 +159,10 @@ export function buildViewPanel(panel, app) {
     if (loaded !== view) {
       loaded = view;
       setTool('select');
+    }
+    if (app.pendingFrame?.panel === 'view') {
+      stage.frame(app.pendingFrame.references);
+      app.pendingFrame = undefined;
     }
     updateTools();
     redraw();
@@ -201,7 +200,11 @@ export function viewProperties(panel, app) {
       update();
       control.oninput = () => {
         control.setCustomValidity('');
-        if (!json && ['text', 'number', 'color'].includes(control.type) && control.validity.valid &&
+        if (json) {
+          try { write(JSON.parse(control.value)); } catch {}
+          return;
+        }
+        if (['text', 'number', 'color'].includes(control.type) && control.validity.valid &&
             (control.type !== 'number' || Number.isFinite(control.valueAsNumber))) {
           const value = control.type === 'number' ? control.valueAsNumber : control.value;
           if (value !== read()) write(value);
@@ -213,7 +216,7 @@ export function viewProperties(panel, app) {
           const value = json ? JSON.parse(control.value) : checkbox ? control.checked :
             control.type === 'number' ? control.valueAsNumber : control.value;
           if (control.type === 'number' && (!Number.isFinite(value) || !control.checkValidity())) return update();
-          if (json || value !== read()) write(value);
+          if (json ? JSON.stringify(value) !== JSON.stringify(read()) : value !== read()) write(value);
         } catch (error) { control.setCustomValidity(error.message); control.reportValidity(); }
       };
       return field(label, control);
@@ -257,6 +260,16 @@ export function viewProperties(panel, app) {
       controls.push(() => { filename.value = resourceName(entry); });
       rendered = group('View', field('Name', filename), bind('Projection', select(['perspective', 'orthographic']),
         () => view.camera.projection, (projection) => update({ camera: { ...view.camera, projection } })));
+      const camera = group('Camera',
+        toolbar(iconButton(Camera, 'Capture current camera', () => run('view.captureCamera', id))),
+        bind('Position and target', jsonInput({}), () => ({ position: view.camera.position, target: view.camera.target }), (value) => {
+          if (![value?.position, value?.target].every((coordinate) =>
+            Array.isArray(coordinate) && coordinate.length === 3 && coordinate.every(Number.isFinite))) {
+            throw new Error('Enter three finite coordinates each for position and target.');
+          }
+          if (JSON.stringify(value.position) === JSON.stringify(value.target)) throw new Error('Position and target must differ.');
+          update({ camera: { ...view.camera, position: value.position, target: value.target } });
+        }));
       const scope = bind('Model scope', select([['all', 'All models'], ['selected', 'Selected models']]),
         () => view.models === 'all' ? 'all' : 'selected',
         (mode) => update({ models: mode === 'all' ? 'all' : models.map(([modelId]) => modelId) }));
@@ -286,10 +299,9 @@ export function viewProperties(panel, app) {
       appearance.append(style('Mode', 'mode', select(['material', ['uniform', 'Uniform'], 'white', 'clay', 'random']), 'material'),
         style('Surface opacity', 'opacity', opacity, 1), style('Show edges', 'edges', input('', 'checkbox'), true));
       const details = group('Visibility and analysis',
-        toolbar(iconButton(EyeOff, 'Capture Model Editor visibility', () => run('view.captureVisibility', id))),
         edit('Hidden objects', 'hidden', jsonInput([]), []), edit('Filters', 'filters', jsonInput([]), []),
         edit('Analysis colours and legend', 'analysis', jsonInput({}), {}), edit('Highlighted objects', 'highlights', jsonInput([]), []));
-      panel.replaceChildren(rendered, references, appearance, details);
+      panel.replaceChildren(rendered, camera, references, appearance, details);
     }
     sync = () => controls.forEach((control) => control());
   };

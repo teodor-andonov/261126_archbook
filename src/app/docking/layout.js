@@ -16,17 +16,10 @@ export const PANEL_ICONS = {
   project: FolderTree, objects: Layers3, viewer: Box, inspector: PanelRight, editor: CodeXml,
   model: SlidersHorizontal, view: ScanLine, page: FileText, console: Terminal, commands: Command,
 };
-const STORAGE_KEY = 'archbook:layout-v1';
 const editable = target => target?.closest?.("input, textarea, select, [contenteditable='true'], .cm-editor");
 
-export function createWorkspace(host, panels, onFocus, onOpen) {
-  let layout;
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    const candidate = saved === null ? undefined : JSON.parse(saved);
-    layout = isValidLayout(candidate) ? candidate : defaultLayout();
-  }
-  catch { layout = defaultLayout(); }
+export function createWorkspace(host, panels, onFocus, onOpen, onLayout) {
+  let layout = defaultLayout();
   let focusedId = stackContaining(layout, "viewer")?.id || allStacks(layout)[0]?.id;
   let maximizedId = null;
   let draggingPanel = null;
@@ -46,7 +39,7 @@ export function createWorkspace(host, panels, onFocus, onOpen) {
     node.dataset.dropZone = zone;
   }
   function persist() {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(layout)); } catch {}
+    onLayout(structuredClone(layout));
   }
   function focus(id) {
     const stack = findStack(layout, id);
@@ -266,8 +259,9 @@ export function createWorkspace(host, panels, onFocus, onOpen) {
     }
     focus(id);
   }
-  function toggleMaximize() {
-    maximizedId = maximizedId === focusedId ? null : focusedId;
+  function toggleMaximize(id = focusedId) {
+    if (!id) return;
+    maximizedId = maximizedId === id ? null : id;
     syncPresentation();
   }
   function activate(panel, stackId = focusedId) {
@@ -297,14 +291,28 @@ export function createWorkspace(host, panels, onFocus, onOpen) {
       ?? host.querySelector('.dock-stack.focused');
     root?.querySelector('.dock-tab.active')?.focus({ preventScroll: true });
   }
+  function load(candidate) {
+    layout = isValidLayout(candidate) ? candidate : defaultLayout();
+    focusedId = stackContaining(layout, 'viewer')?.id ?? allStacks(layout)[0]?.id;
+    maximizedId = null;
+    render();
+  }
   function reset() {
-    layout = defaultLayout();
-    focusedId = "s1"; maximizedId = null;
-    persist(); render();
+    load();
+    persist();
   }
   document.addEventListener("keydown", event => {
     if (event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey) return;
-    if (document.querySelector("dialog[open], .context-menu:popover-open") || editable(event.target) || event.isComposing) return;
+    if (document.querySelector("dialog[open], .context-menu:popover-open") || event.isComposing) return;
+    if (event.code === "Space") {
+      const tab = host.querySelector('.dock-tab:hover');
+      if (tab) {
+        event.preventDefault();
+        if (!event.repeat) toggleMaximize(tab.closest('.dock-stack').dataset.stack);
+      }
+      return;
+    }
+    if (editable(event.target)) return;
     if (["ArrowLeft", "ArrowRight"].includes(event.key) && event.target.closest?.(".dock-tab")) {
       const stack = findStack(layout, focusedId);
       if (stack && stack.tabs.length > 1) {
@@ -313,10 +321,6 @@ export function createWorkspace(host, panels, onFocus, onOpen) {
         updateTab(focusedId, stack.tabs[next]);
         host.querySelector(".dock-stack.focused .dock-tab.active")?.focus({ preventScroll: true });
       }
-    } else if (event.code === "Space" && !event.repeat &&
-               (!event.target.closest?.("button, a") || event.target.closest?.(".dock-tab"))) {
-      event.preventDefault();
-      toggleMaximize();
     } else if (event.key === "Escape" && maximizedId) {
       event.preventDefault();
       maximizedId = null; syncPresentation();
@@ -327,7 +331,7 @@ export function createWorkspace(host, panels, onFocus, onOpen) {
   });
   render();
   return {
-    reset, activate, dock, toggleMaximize, remove,
+    load, reset, activate, dock, toggleMaximize, remove,
     get focusedPanel() { return findStack(layout, focusedId)?.active; },
     get focusedGroup() { return focusedId; },
     get layout() { return structuredClone(layout); },

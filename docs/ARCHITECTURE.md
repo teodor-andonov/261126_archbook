@@ -116,6 +116,7 @@ Illustrative project structure (create only relevant resources):
 ```text
 project/
   project.json
+  workspace.json              # Dock layout, saved when changed
   AGENTS.md
   .agents/
     skills/archbook/
@@ -147,7 +148,7 @@ project/
 
 - Root descriptor: schemaVersion, stable project ID, name, units, up axis and default View ID. Nested model packages contain model.json; new Views and Pages each have a folder with a .view.json or .page.json descriptor and any exports. Older flat descriptors are still readable. Display labels come from model folder names and View or Page filenames. Discover from filesystem and descriptors, not a duplicated central catalogue.
 - Stable resource IDs survive moves and renames; duplicate resources obtain new IDs. Use IDs for semantic references and paths for file access/imports. Report duplicate identities, invalid descriptors and unresolved references.
-- Authored sources, generated outputs and disposable support files have separate roles. No browser database for authoritative data; layout/theme preferences and offline app assets may use browser storage. No required persistent computed-model cache.
+- Authored sources, generated outputs and disposable support files have separate roles. No browser database for authoritative data; theme preferences and offline app assets may use browser storage. No required persistent computed-model cache.
 - Project access uses a user-selected permission-granted folder through an adapter. Keep paths project-relative; external resources require an explicit supported resolution mechanism. Git is optional.
 - New projects and sample copies receive project-level agent guidance and the Archbook skill. Skill upgrades preserve custom guidance, replace recognised legacy templates and report custom files requiring reconciliation.
 - Application repository guidance and generated architectural project guidance are separate.
@@ -190,7 +191,7 @@ project/
 - Single-instance panels in the current workspace, shared selection and active resource state. Use explicit commands for panel opening and meaningful project changes.
 - Current docking uses split/stack layout with drag reordering, resize, group actions and maximise/restore. The Commands popup is searchable and dismissed by outside click/Escape; Open commands dock/focus panels. The original general popup-per-panel proposal was revised during the prototype. A requested popup-to-dock workflow is not implemented and is left as a design question, not silently declared delivered.
 - Model Editor explores geometry; View Editor authors views/graphics; Page Editor composes sheets. Inspector holds selected-object, view/annotation and page/element properties. Text Editor edits one file at a time.
-- Keep minimal neutral styling centralised in `src/app/theme.css`, consistent icons and focus/selection outlines. Active tabs use background distinction; light/dark/system themes and layout are disposable UI preferences.
+- Keep minimal neutral styling centralised in `src/app/theme.css`, consistent icons and focus/selection outlines. Active tabs use background distinction; light/dark/system themes are browser preferences. Dock layout travels with the project in workspace.json.
 - Editing panels have a toolbar with Save first. Authored changes stay in a draft until Save, with write retry and conflict detection. Refresh, rebuild and export use saved files and preserve pending drafts.
 - Current disk monitor checks paths, sizes and modification times about every two seconds and on focus/visibility. Background throttling or equal-size/equal-mtime edits can delay detection; computation/export checks source content.
 
