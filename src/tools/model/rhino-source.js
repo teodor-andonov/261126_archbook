@@ -52,9 +52,12 @@ export async function readRhino(bytes, projectUnits, upAxis, companions = {}) {
         const domain = geometry.domain;
         const start = domain.t0 ?? domain.T0;
         const end = domain.t1 ?? domain.T1;
-        for (let step = 0; step < 48; step++) {
-          lines.push(...convert(geometry.pointAt(start + (end - start) * step / 48)));
-          lines.push(...convert(geometry.pointAt(start + (end - start) * (step + 1) / 48)));
+        const segments = geometry.isLinear() ? 1 : 48;
+        let previous = convert(geometry.pointAt(start));
+        for (let step = 1; step <= segments; step++) {
+          const next = convert(geometry.pointAt(start + (end - start) * step / segments));
+          lines.push(...previous, ...next);
+          previous = next;
         }
         parts.push({ lines: Float32Array.from(lines) });
       }

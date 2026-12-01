@@ -1,6 +1,6 @@
 import { modelEngine } from './engines.js';
 import { readRhino } from './rhino-source.js';
-import { readStepCompanion } from './step-companion.js';
+import { readStepCompanion, stepObjectLocations } from './step-companion.js';
 
 function publicRecord(modelId, record) {
   const { shape, ...data } = record;
@@ -34,6 +34,14 @@ export function createEvaluator(importSource, exportRhino) {
       } else {
         if (payload.stepCompanion) companions = await readStepCompanion(payload.stepCompanion);
         records = await readRhino(payload.bytes, payload.units, payload.upAxis, companions);
+        const locations = payload.stepCompanion ? stepObjectLocations(payload.stepCompanion) : new Map();
+        for (const [index, record] of records.entries()) {
+          const layer = record.layer ?? 'unlayered';
+          const type = record.type.replace(/([a-z])([A-Z])/g, '$1-$2').toLowerCase();
+          record.displayName = payload.id + '/' + layer + '_' + type + '_' + index;
+          const step = locations.get(record.id);
+          if (step) record.stepSource = step;
+        }
         if (payload.stepCompanion) {
           const ids = new Set(records.map(({ id }) => id));
           const unknown = Object.keys(companions).find((id) => !ids.has(id));

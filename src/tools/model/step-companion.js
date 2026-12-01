@@ -1,5 +1,19 @@
 import { modelEngine } from './engines.js';
 
+export function stepObjectLocations({ name, data, sidecar }) {
+  const idsByKey = new Map(sidecar.objects.map(({ key, record }) => [key, record.id]));
+  const locations = new Map();
+  for (const [index, line] of data.split(/\r?\n/).entries()) {
+    const match = /^\s*(#\d+)\s*=\s*([A-Z_]+)\(\s*'([^']+)'/.exec(line);
+    if (!match) continue;
+    const [, entity, type, key] = match;
+    if (!/^(?:.*_CURVE|.*_BREP|.*_SURFACE_MODEL|POLYLINE|LINE|CIRCLE|ELLIPSE)$/.test(type) || !idsByKey.has(key)) continue;
+    const id = idsByKey.get(key);
+    locations.set(id, locations.has(id) ? null : { file: name, entity, line: index + 1 });
+  }
+  return locations;
+}
+
 export async function readStepCompanion({ name, data, sidecar }) {
   if (sidecar?.schemaVersion !== 2 || sidecar.geometry !== name || !Array.isArray(sidecar.objects)) {
     throw new Error('Invalid object map for STEP companion ' + name + '.');
