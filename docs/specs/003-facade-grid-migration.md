@@ -1,6 +1,6 @@
 # 003 — Facade grid migration
 
-Status: Active
+Status: Completed
 
 ## Objective
 
@@ -30,7 +30,7 @@ Migrate the first operation of an existing Grasshopper facade workflow into Arch
 - The initial export omitted User Text. The updated Rhino file includes `facade-area` on both bases and every guide and distinct numeric division sequences within each area. Archbook's existing Rhino reader already exposes object User Text and layer names in records. Exact geometry enters the model through a separate path.
 - The file contains single-face B-reps, a closed grid circle, straight radial guides represented as lines and NURBS curves, and division guides represented as lines and polylines. The projected radial guides lie on rays through the circle centre, with both endpoints inside the circle. Each area has distinct azimuths. The guide segments themselves cannot be intersected with the circle to obtain their order.
 - The Python component receives pre-grouped, pre-ordered, already-extruded cutters through Grasshopper tree inputs. It intersects finite cutters with the trimmed base, traces regions, and falls back to native splitting. It publishes cells and unique edges with positional U/V labels, directional adjacency, provenance-derived properties and corner or endpoint normals. Normal cells are quad meshes, edges are endpoint lines, and irregular cells can be closed curves.
-- Archbook currently reads Rhino data for preview and uses GUID-keyed STEP companions for exact downstream shapes. The model loader supports relative modules and a flat parameter-control list. The worker strips preview parts from upstream records when passing inputs to a dependent Model.
+- Archbook reads Rhino data for preview and supplies exact downstream geometry through one combined STEP companion with a checksummed object sidecar keyed back to the Rhino GUIDs. The model loader supports relative modules and a flat parameter-control list. The worker strips preview parts from upstream records when passing inputs to a dependent Model.
 - Synthetic runs using pinned SMLib WASM 0.6.2 split a planar sheet and the public curved, trimmed canopy fixture with extruded guides and preserved area. SMLib can round-trip a standalone exact edge through curve-aware STEP APIs. Stage 03 records verification of that path in Archbook and of mixed-geometry export.
 
 ### Agreed grid output and comparison
@@ -84,7 +84,7 @@ On 2026-11-30 the project owner approved the 500,000 mm-per-direction control. T
 
 ## Stage 02 — Rebuild and validate the facade grid
 
-Status: In progress
+Status: Complete
 
 Depends on: Stage 01
 
@@ -100,15 +100,23 @@ Depends on: Stage 01
 
 ### Acceptance
 
-- [ ] One rectangular synthetic base with one cut in each direction publishes four cells and twelve edge segments. Eight perimeter segments have one incident cell and four interior segments have two. References agree in both directions and shuffling input traversal preserves IDs and relationships.
-- [ ] A synthetic cut network with connected partial cuts and a dangling branch publishes the regions enclosed by the connected cuts and diagnoses the dangling branch. Valid irregular cells retain their face topology.
-- [ ] Invalid or ambiguous input produces an actionable area or source ID diagnostic. A corrected saved input rebuilds successfully. Failed or cancelled work preserves the last accepted runtime result according to the existing build contract.
-- [ ] The private project rebuilds through Parametric Models and the file request path. The selected portion matches the agreed topology, coverage and cut placement. A full build evaluates both facade areas. Local browser captures show cell and edge inspection. Captures and per-area results stay with the project.
-- [ ] Repository tests pass. Git history for the increment, the produced distribution and its service-worker precache exclude private files.
+- [x] One rectangular synthetic base with one cut in each direction publishes four cells and twelve edge segments. Eight perimeter segments have one incident cell and four interior segments have two. References agree in both directions and shuffling input traversal preserves IDs and relationships.
+- [x] A synthetic cut network with connected partial cuts and a dangling branch publishes the regions enclosed by the connected cuts and diagnoses the dangling branch. Valid irregular cells retain their face topology.
+- [x] Invalid or ambiguous input produces an actionable area or source ID diagnostic. A corrected saved input rebuilds successfully. Failed or cancelled work preserves the last accepted runtime result according to the existing build contract.
+- [x] The private project rebuilds through Parametric Models and the file request path. The selected portion matches the agreed topology, coverage and cut placement. A full build evaluates both facade areas. Local browser captures show cell and edge inspection. Captures and per-area results stay with the project.
+- [x] Repository tests pass. Git history for the increment, the produced distribution and its service-worker precache exclude private files.
 
 ### Result
 
-Pending.
+The private facade Model uses relative JavaScript modules for source ordering, finite cutters, exact sheet subdivision and shared edge records. Its Rhino input Model has one combined STEP companion with one checksummed object sidecar for 618 source objects. Stage 01 test Models are in an isolated project under `.agents/tests/`. The facade CAD source is authoritative inside its owning project. The repository commit contains the generic combined companion reader and its synthetic exchange test.
+
+The rectangular smoke check produced four cells and twelve unique edges, with eight perimeter edges and four shared edges. Reversing cut traversal preserved identities and incidence. The connected partial-cut fixture produced an irregular six-edge face and reported the dangling branch. In Chromium, a saved duplicate division sequence reported the area and both source IDs. Saving the correction rebuilt the prior result. The previous six cells remained available after failed and cancelled runs.
+
+The lower comparison window produced six cells and 17 edges, including seven shared edges, seven scope boundaries and three physical perimeter edges. The Grasshopper counts and adjacency matched, and the corners and cut endpoints agreed within 0.1 mm. The saved four-point meshes and straight edge chords differ between corners as expected. The exact subdivision also checked coverage against the native base. Chromium's scoped Rebuild took about 2.3 s for computation and 0.1 s for tessellation. The file interface inspected the scoped records and rendered the saved view using `view.export`. The final geometry review belongs to the designer.
+
+The full build completed through a Chromium 158 file request and inspected both areas. The lower area produced 2,858 cells and 6,091 edges. The upper area produced 1,196 cells and 2,640 edges. The build reported eight dangling-cut diagnostics. Computation took 122 s and tessellation took 106 s. SMLib 0.6.2 stalled copying a trimmed cell from the monolithic split. The project now splits bounded sectors at authored radial cuts, joins the edge incidences at their boundaries and checks coverage against the original base.
+
+All 20 repository tests and the production build passed. Git history, the production demo inventory and service-worker precache exclude the private project.
 
 ## Stage 03 — Export mixed facade geometry
 
@@ -134,8 +142,8 @@ Depends on: None. The export contract can be verified with independently authore
 
 ### Result
 
-The mixed runtime test covers a trimmed face, a reversed trimmed arc, a composite curve and a record without geometry. A separate synthetic SMLib run wrote 2,860 planar sheets and 8,720 edges in one 8.72 MB STEP, then recovered every name and geometry in 2.06 seconds. The STEP writer took 1.65 seconds. The private facade grid remains to be validated in Stages 01 and 02.
+The mixed runtime test covers a trimmed face, a reversed trimmed arc, a composite curve and a record without geometry. A separate synthetic SMLib run wrote 2,860 planar sheets and 8,720 edges in one 8.72 MB STEP, then recovered every name and geometry in 2.06 seconds. The STEP writer took 1.65 seconds. This stage verified the export contract with synthetic geometry.
 
 ## Evaluation
 
-Pending implementation and verification.
+On 2026-12-01, the private Rhino input Model and the facade grid Model rebuilt in the browser through the normal project workflow. The comparison window met the agreed geometry and topology checks, and the file interface completed the full grid and inspected both areas. The exact records and their display geometry support the next modelling work. Combined STEP and Rhino export were verified using the agreed synthetic fixtures. Full-facade export and designer review remain outside this verification. In future CAD increments, use a small comparison window for iteration and the saved View file command for captures.
