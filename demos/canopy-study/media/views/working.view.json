@@ -3,7 +3,9 @@
   "type": "view",
   "id": "canopy-review:working-view",
   "name": "Working View",
-  "models": "all",
+  "models": [
+    "canopy"
+  ],
   "camera": {
     "projection": "perspective",
     "position": [
@@ -20,12 +22,12 @@
   },
   "style": {
     "background": "#6b6b6b",
-    "surface": "#808080",
+    "surface": "#af2c2c",
     "edge": "#000000",
     "edges": true,
     "opacity": 1,
     "backgroundOpacity": 0.5,
-    "mode": "random",
+    "mode": "white",
     "edgeOpacity": 1
   },
   "filters": [],

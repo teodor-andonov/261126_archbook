@@ -1,3 +1,8 @@
 {
-  "support-2": { "finish": "painted" }
+  "support-2": {
+    "finish": "anodised"
+  },
+  "canopy": {
+    "finish": "anodised"
+  }
 }
