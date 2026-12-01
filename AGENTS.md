@@ -3,6 +3,7 @@
 ## Architecture
 
 - Keep projects independent of this checkout, authored files authoritative and resource IDs stable across moves.
+- Keep project-specific CAD scripts in the owning project's Model package. The package is the authoritative source and must run after moving the project to another folder or checkout.
 - Keep geometry engines outside core; share project/computation operations across the UI and file requests. Use file adapters and explicit commands; separate Rebuild from Export. Rebuild resolves dependencies; Build All uses dependency order.
 - Keep the PWA browser-only. Generate project guidance and skill on creation/copy; keep requests/results in ignored .archbook/ and agent outputs in shared outputs/.
 - Save authored changes explicitly from the editing panel. Preserve drafts on failures and external conflicts.

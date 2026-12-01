@@ -8,9 +8,14 @@ async function modelSource(project, model) {
   const { files } = project;
   const d = model.descriptor;
   const base = parentPath(model.path);
+  const companion = d.stepCompanion;
+  if (companion && (typeof companion.step !== 'string' || !companion.step || typeof companion.objects !== 'string' || !companion.objects)) {
+    throw new Error('A combined STEP companion needs both step and objects paths.');
+  }
+  if (companion && Object.keys(d.companions ?? {}).length) throw new Error('Choose one STEP companion layout for the Model.');
   const tree = await listTree(files, base);
   const snapshots = new Map();
-  const declared = [model.path, ...[d.file, d.parameters, d.assignments, ...Object.values(d.companions ?? {})]
+  const declared = [model.path, ...[d.file, d.parameters, d.assignments, companion?.step, companion?.objects, ...Object.values(d.companions ?? {})]
     .filter(Boolean).map((path) => sourcePath(model, path))];
   const paths = new Set([...declared, ...tree.filter(({ path }) => path.endsWith('.js')).map(({ path }) => path)]);
   const revision = [];
@@ -31,6 +36,7 @@ async function modelSource(project, model) {
     assignments: json(d.assignments),
     bytes: d.file ? snapshots.get(sourcePath(model, d.file)) : undefined,
     companions: Object.fromEntries(Object.entries(d.companions ?? {}).map(([id, path]) => [id, snapshotText(sourcePath(model, path))])),
+    stepCompanion: companion && { name: companion.step.split('/').at(-1), data: snapshotText(sourcePath(model, companion.step)), sidecar: json(companion.objects) },
     readText: (path) => snapshotText(joinPath(base, path)),
   };
 }
@@ -153,6 +159,7 @@ export function createRuntime(initialProject, createWorker, compile, notify = ()
           id, engine: d.engine, code, inputs, tolerance, scope, units: project.project.units ?? 'mm',
           upAxis: project.project.upAxis ?? 'Z', parameters: source.parameters,
           assignments: source.assignments, bytes: source.bytes, companions: source.companions,
+          stepCompanion: source.stepCompanion,
         });
       }
       if (s.ticket !== ticket) throw new Error('Build was cancelled or superseded.');

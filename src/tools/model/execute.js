@@ -1,5 +1,6 @@
 import { modelEngine } from './engines.js';
 import { readRhino } from './rhino-source.js';
+import { readStepCompanion } from './step-companion.js';
 
 function publicRecord(modelId, record) {
   const { shape, ...data } = record;
@@ -14,6 +15,7 @@ export function createEvaluator(importSource, exportRhino) {
       const engine = payload.engine === 'rhino' ? undefined : await modelEngine(payload.engine);
       const previous = accepted;
       let records;
+      let companions = payload.companions;
       if (engine) {
         const source = await importSource(payload.code);
         if (typeof source.build !== 'function') throw new Error('A model must export build({ cad, parameters, assignments, inputs }).');
@@ -28,14 +30,20 @@ export function createEvaluator(importSource, exportRhino) {
         }
         records = await source.build({ cad: engine.cad, parameters: payload.parameters, assignments: payload.assignments, inputs, scope: payload.scope });
       } else {
-        records = await readRhino(payload.bytes, payload.units, payload.upAxis, payload.companions);
+        if (payload.stepCompanion) companions = await readStepCompanion(payload.stepCompanion);
+        records = await readRhino(payload.bytes, payload.units, payload.upAxis, companions);
+        if (payload.stepCompanion) {
+          const ids = new Set(records.map(({ id }) => id));
+          const unknown = Object.keys(companions).find((id) => !ids.has(id));
+          if (unknown) throw new Error('STEP companion refers to missing Rhino source ' + unknown + '.');
+        }
       }
       if (!Array.isArray(records) || records.some((record) => typeof record.id !== 'string' || !record.id)) {
         throw new Error('A model must return an array of records with nonempty IDs.');
       }
       if (new Set(records.map(({ id }) => id)).size !== records.length) throw new Error('Duplicate object IDs in model: ' + payload.id);
       const computeMs = performance.now() - start;
-      const next = { records, engine, payload };
+      const next = { records, engine, payload, companions };
       const preview = previewRecords(next, payload.tolerance);
       accepted = next;
       for (const { shape } of previous?.records ?? []) {
@@ -50,7 +58,7 @@ export function createEvaluator(importSource, exportRhino) {
     if (!accepted) throw new Error('Build the model first.');
     if (action === 'preview') return previewRecords(accepted, payload.tolerance);
     if (action === 'geometry') {
-      if (!accepted.engine) return accepted.payload.companions;
+      if (!accepted.engine) return accepted.companions;
       const result = {};
       for (const { id, shape } of accepted.records) {
         if (shape && (!payload.ids || payload.ids.includes(id))) result[id] = await accepted.engine.exportStep([shape]);

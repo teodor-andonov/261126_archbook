@@ -9,12 +9,37 @@ import { modelEngine, rhinoModule } from '../src/tools/model/engines.js';
 import { createEvaluator } from '../src/tools/model/execute.js';
 import { exportRhino } from '../src/tools/model/rhino-export.js';
 import { createRuntime } from '../src/tools/model/runtime.js';
+import { readStepCompanion } from '../src/tools/model/step-companion.js';
 import { writeJSON } from '../src/tools/project/files.js';
 import { createProject, openProject } from '../src/tools/project/project.js';
 
 const sourceFolder = new URL('../demos/canopy-study/models/reference/', import.meta.url);
 const coordinates = (point) => [point.X, point.Y, point.Z];
 const distance = (a, b) => Math.hypot(...coordinates(a).map((value, index) => value - coordinates(b)[index]));
+
+test('a combined STEP companion resolves exact faces and curves using Rhino object IDs', async (t) => {
+  const { cad, exportStep, importStep } = await modelEngine('smlib');
+  const sheet = cad.Rectangle(10, 5);
+  const line = cad.Line([2, 5, 1], [8, 5, 1]);
+  t.after(() => { sheet.dispose(); line.dispose(); });
+  const data = await exportStep([sheet, line], ['sheet', 'line']);
+  const sidecar = {
+    schemaVersion: 2,
+    geometry: 'reference.step',
+    geometrySha256: createHash('sha256').update(data).digest('hex'),
+    objects: [{ key: 'line', record: { id: 'rhino-curve' } }, { key: 'sheet', record: { id: 'rhino-sheet' } }],
+  };
+  const companions = await readStepCompanion({ name: 'reference.step', data, sidecar });
+  const face = await importStep(companions['rhino-sheet']);
+  const edge = await importStep(companions['rhino-curve']);
+  t.after(() => { face.dispose(); edge.dispose(); });
+  assert.equal(face.faces().length, 1);
+  assert(Math.abs(face.faces()[0].area - 50) < 0.001);
+  assert(edge instanceof cad.Edge);
+  assert.deepEqual(edge.start.toArray(), [2, 5, 1]);
+  assert.deepEqual(edge.end.toArray(), [8, 5, 1]);
+  await assert.rejects(readStepCompanion({ name: 'reference.step', data: data + '\n', sidecar }), /object map differ/);
+});
 
 test('trimmed reference survives exact STEP and 3DM conversion through both engines', async () => {
   const rhino = await rhinoModule();
