@@ -42,6 +42,8 @@ Canonical vocabulary for the Archbook application and its shared project model. 
 
 **Study**: Independent design investigation or variation, potentially represented by a separately identified Model.
 
+**Facade base surface directions**: The local frame of a facade area as viewed from its exterior. Local X (grid U) points right, local Y (grid V) points up, and local Z follows the outward surface normal. These directions follow the surface, including on inclined or horizontal areas.
+
 ## Application concepts
 
 **PWA mode**: Work through the running Archbook application, authorised project files and file requests.

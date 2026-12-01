@@ -6,6 +6,7 @@ import { createCommands, createContext } from '../core/commands.js';
 import { byId, createProject, initializeWorkingView, newModel, openProject, resourceName, resourcePath, saveDraft, sourcePath, transferProjectEntry } from '../tools/project/project.js';
 import { readJSON, writeJSON } from '../tools/project/files.js';
 import { requestQueue } from '../tools/project/request-queue.js';
+import { modelExportBase } from '../tools/model/runtime.js';
 import { createDraftSaves } from './draft-saves.js';
 import { defaultView } from '../tools/project/views.js';
 import { commandIcon } from './command-icons.js';
@@ -21,6 +22,7 @@ import { projectSkillFiles, updateProjectSkill } from './project-skill.js';
 import { annotationKey, objectKey, objectKeys } from './scene.js';
 import { pageDraft, pageElement, resourceDraft } from './page-drafts.js';
 import { selectedObjects, selectedPage } from './selection.js';
+import { sidecarObjectLine } from './inspector-json.js';
 
 const skillFiles = projectSkillFiles();
 const demoBase = './demos/canopy-study/';
@@ -762,7 +764,7 @@ add('object.reloadAssignments', 'Reload object assignments', async () => {
   render();
 }, () => app.assignments.size > 0);
 
-async function editorOpen(path, line) {
+async function editorOpen(path, line, source) {
   if (!path) path = (await ask('Open source file', [['File', select(state.project.tree.filter(({ kind }) => kind === 'file').map(({ path }) => path))]], 'Open'))?.[0];
   if (!path) return;
   if (/\.(3dm|png|jpe?g|pdf|wasm|zip)$/i.test(path)) throw new Error('Choose a text source file.');
@@ -770,7 +772,7 @@ async function editorOpen(path, line) {
     let entry = app.textDrafts.get(path);
     if (!entry) {
       const project = state.project;
-      const savedText = await project.files.readText(path);
+      const savedText = source ?? await project.files.readText(path);
       if (project.files !== state.project?.files) return;
       entry = { path, savedText, draft: savedText };
       app.textDrafts.set(path, entry);
@@ -781,6 +783,26 @@ async function editorOpen(path, line) {
   openPanel('editor');
 }
 add('editor.open', 'Open source file', editorOpen, ready);
+add('editor.openObject', 'Open object JSON in Text Editor', async (record = app.records().find((item) =>
+  objectKey(item) === objectKey(selectedObjects(state)[0] ?? {}))) => {
+  if (!record) return;
+  const project = state.project;
+  const model = byId(project, 'model', record.modelId);
+  const companion = record.role === 'input' && model.descriptor.stepCompanion?.objects;
+  const path = companion ? sourcePath(model, companion) : modelExportBase(model, 'step') + '.objects.json';
+  let text;
+  try { text = await project.files.readText(path); }
+  catch { throw new Error('No object JSON file at ' + path + '. Export the model as STEP first.'); }
+  if (project.files !== state.project?.files) return;
+  const entry = app.textDrafts.get(path);
+  if (entry && entry.draft !== entry.savedText) text = entry.draft;
+  else if (entry && entry.savedText !== text) {
+    entry.savedText = entry.draft = text;
+  }
+  const line = sidecarObjectLine(text, record);
+  if (!line) throw new Error('The current record for ' + record.id + ' is missing from ' + path + '. Export the current model as STEP.');
+  await editorOpen(path, line, text);
+}, () => ready() && selectedObjects(state).length === 1);
 add('editor.reload', 'Reload active source file', async () => {
   const file = app.editor.file;
   if (!await confirmDrafts('reloading ' + file.path, (entry) => entry === file)) return;

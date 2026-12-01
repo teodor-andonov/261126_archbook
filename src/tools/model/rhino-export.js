@@ -193,7 +193,13 @@ export async function exportRhino(entries, unit, upAxis) {
         for (const value of owned.reverse()) value?.delete?.();
       }
     }
-    return document.toByteArray();
+    const options = new rhino.File3dmWriteOptions();
+    try {
+      options.version = 8;
+      return document.toByteArray(options);
+    } finally {
+      options.delete();
+    }
   } finally {
     document.delete();
   }

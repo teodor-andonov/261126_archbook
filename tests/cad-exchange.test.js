@@ -206,6 +206,7 @@ test('mixed facade geometry rebuilds, transfers, and exports as a STEP pair and 
   assert.deepEqual(rhinoOutput.artifacts, ['models/grid/grid.3dm']);
   const document = rhino.File3dm.fromByteArray(await files.readBytes(rhinoOutput.path));
   t.after(() => document.delete());
+  assert.equal(document.archiveVersion, 80);
   const objects = [...document.objects];
   assert.deepEqual(objects.map(({ attributes }) => attributes.getUserString('archbook.objectId')), ['cell', 'edge', 'wire']);
   assert(objects.every(({ geometry }) => geometry.isValid));

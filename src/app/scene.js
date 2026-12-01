@@ -180,7 +180,19 @@ export function createScene(upAxis = 'Z', { forExport = false } = {}) {
           polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 })
         : kind === 'point'
           ? new THREE.PointsMaterial({ ...base, size: 5, sizeAttenuation: false })
-          : new LineMaterial({ ...base, linewidth: lineWidth, resolution: new THREE.Vector2(width, height) });
+          : new LineMaterial({ ...base, alphaToCoverage: true, linewidth: lineWidth, resolution: new THREE.Vector2(width, height) });
+      if (kind === 'line') {
+        // Leave a small depth margin for strokes on a surface. The log-depth
+        // shader writes depth explicitly, so ordinary polygon offset cannot do this.
+        material.onBeforeCompile = (shader) => {
+          shader.fragmentShader = shader.fragmentShader.replace('#include <logdepthbuf_fragment>', `
+            #include <logdepthbuf_fragment>
+            #ifdef USE_LOGARITHMIC_DEPTH_BUFFER
+              gl_FragDepth = max(0.0, gl_FragDepth - 0.0000002);
+            #endif
+          `);
+        };
+      }
       materials.set(key, material);
     }
     return materials.get(key);
@@ -242,9 +254,9 @@ export function createScene(upAxis = 'Z', { forExport = false } = {}) {
       mesh.userData = { record, selectionKey: key, kind: 'mesh', base: material };
       items.push(mesh);
     }
-    const boundary = Boolean(part.positions?.length);
+    const boundary = part.boundary ?? Boolean(part.positions?.length);
     let lines = part.lines;
-    if (!lines?.length && boundary && style.edges !== false && part.indices?.length) {
+    if (!lines?.length && boundary && part.inferEdges !== false && style.edges !== false && part.indices?.length) {
       const edges = new THREE.EdgesGeometry(items.at(-1).geometry, 22);
       lines = edges.getAttribute('position').array;
       edges.dispose();

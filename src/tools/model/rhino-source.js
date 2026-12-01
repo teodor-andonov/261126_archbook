@@ -3,6 +3,31 @@ import { modelEngine, rhinoModule } from './engines.js';
 const unitToMillimetres = { Millimeters: 1, Centimeters: 10, Meters: 1000, Inches: 25.4, Feet: 304.8 };
 const point = (p) => [p.X ?? p.x, p.Y ?? p.y, p.Z ?? p.z];
 
+function curveLines(curve, convert, tolerance) {
+  const domain = curve.domain;
+  const start = domain.t0 ?? domain.T0;
+  const end = domain.t1 ?? domain.T1;
+  const at = (t) => convert(curve.pointAt(t));
+  const lines = [];
+  const linear = curve.isLinear();
+  function append(a, first, b, last, depth) {
+    if (!linear && depth < 10) {
+      const fractions = [0.25, 0.5, 0.75];
+      const samples = fractions.map((t) => at(a + (b - a) * t));
+      if (samples.some((sample, index) => Math.hypot(...sample.map((value, axis) =>
+        value - (first[axis] + fractions[index] * (last[axis] - first[axis])))) > tolerance)) {
+        const middle = (a + b) / 2;
+        append(a, first, middle, samples[1], depth + 1);
+        append(middle, samples[1], b, last, depth + 1);
+        return;
+      }
+    }
+    lines.push(...first, ...last);
+  }
+  append(start, at(start), end, at(end), 0);
+  return lines;
+}
+
 export async function readRhino(bytes, projectUnits, upAxis, companions = {}) {
   const rhino = await rhinoModule();
   const document = rhino.File3dm.fromByteArray(bytes);
@@ -27,11 +52,19 @@ export async function readRhino(bytes, projectUnits, upAxis, companions = {}) {
       const metadata = Object.fromEntries(attributes.getUserStrings());
       const layer = layers.get(attributes.layerIndex)?.name;
       const meshes = [];
+      const boundaries = [];
       if (geometry instanceof rhino.Mesh) meshes.push(geometry);
       if (geometry instanceof rhino.Brep) {
-        for (let face = 0; face < geometry.faces.count; face++) {
-          const mesh = geometry.faces.get(face).getMesh(rhino.MeshType.Render);
+        const faces = geometry.faces;
+        for (let face = 0; face < faces.count; face++) {
+          const nativeFace = faces.get(face);
+          const mesh = nativeFace.getMesh(rhino.MeshType.Render) ?? nativeFace.getMesh(rhino.MeshType.Any);
           if (mesh) meshes.push(mesh);
+        }
+        const edges = geometry.edges;
+        for (let index = 0; index < edges.count; index++) {
+          const edge = edges.get(index);
+          if (edge.adjacentFaces().length !== 0) boundaries.push(...curveLines(edge, convert, scale));
         }
       }
       const parts = [];
@@ -45,24 +78,24 @@ export async function readRhino(bytes, projectUnits, upAxis, companions = {}) {
           indices.push(a, b, c);
           if (d !== undefined && d !== c && d >= 0) indices.push(a, c, d);
         }
-        parts.push({ positions: Float32Array.from(positions), indices: Uint32Array.from(indices) });
+        parts.push({ positions: Float32Array.from(positions), indices: Uint32Array.from(indices),
+          ...(geometry instanceof rhino.Brep && { inferEdges: false }) });
+      }
+      if (geometry instanceof rhino.Brep && !parts.length && companions[id]) {
+        const engine = await modelEngine('replicad');
+        const shape = await engine.importStep(companions[id]);
+        try { parts.push({ ...engine.mesh(shape, 0.5), lines: undefined, inferEdges: false }); }
+        finally { shape.delete(); }
+      }
+      let diagnostic;
+      if (boundaries.length) {
+        if (!parts.length) diagnostic = 'Surface preview unavailable. Showing Rhino B-rep edges.';
+        parts.push({ lines: Float32Array.from(boundaries), boundary: true });
       }
       if (geometry instanceof rhino.Curve) {
-        const lines = [];
-        const domain = geometry.domain;
-        const start = domain.t0 ?? domain.T0;
-        const end = domain.t1 ?? domain.T1;
-        const segments = geometry.isLinear() ? 1 : 48;
-        let previous = convert(geometry.pointAt(start));
-        for (let step = 1; step <= segments; step++) {
-          const next = convert(geometry.pointAt(start + (end - start) * step / segments));
-          lines.push(...previous, ...next);
-          previous = next;
-        }
-        parts.push({ lines: Float32Array.from(lines) });
+        parts.push({ lines: Float32Array.from(curveLines(geometry, convert, scale)) });
       }
       if (geometry instanceof rhino.Point) parts.push({ points: Float32Array.from(convert(geometry.location)) });
-      let diagnostic;
       if (!parts.length && companions[id]) {
         const engine = await modelEngine('replicad');
         const shape = await engine.importStep(companions[id]);

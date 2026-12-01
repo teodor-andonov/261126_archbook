@@ -3,7 +3,7 @@ import { readRhino } from './rhino-source.js';
 import { readStepCompanion, stepObjectLocations } from './step-companion.js';
 
 function publicRecord(modelId, record) {
-  const { shape, ...data } = record;
+  const { shape, parts, ...data } = record;
   return { role: 'result', type: 'object', attributes: {}, relationships: {}, ...data, modelId };
 }
 

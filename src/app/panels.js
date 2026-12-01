@@ -17,11 +17,12 @@ import { buildPagePanel } from './page-panel.js';
 import { pageProperties } from './page-properties.js';
 import { selectedObjects, selectedPage } from './selection.js';
 import { showMenu } from './context-menu.js';
-import { createScene, objectKey, objectKeys } from './scene.js';
+import { annotationKey, createScene, objectKey, objectKeys } from './scene.js';
 import { viewerSelectionColor } from './selection-highlight.js';
 import { defaultCamera, workingView } from '../tools/project/views.js';
 import { resourceDraft } from './page-drafts.js';
 import { panelSave } from './panel-save.js';
+import { jsonProperties } from './inspector-json.js';
 
 function message(panel, text) {
   panel.replaceChildren(el('p', 'empty', text));
@@ -245,6 +246,29 @@ function objectsPanel(panel, app) {
 
 function inspector(root, app) {
   const panel = el('div', 'inspector-content');
+  const properties = el('div');
+  const raw = el('pre', 'inspector-json');
+  let jsonMode = false;
+  let openFile;
+  let previousJSON;
+  const toggle = button('JSON', () => { jsonMode = !jsonMode; update(); });
+  const open = iconButton(FileCode, 'Open in Text Editor', () => openFile?.());
+
+  function showRecord(value, openSource, options) {
+    openFile = openSource;
+    open.disabled = !openFile;
+    toggle.disabled = value === undefined;
+    const showingJSON = jsonMode && !toggle.disabled;
+    toggle.textContent = showingJSON ? 'GUI' : 'JSON';
+    panel.hidden = showingJSON;
+    properties.hidden = showingJSON || toggle.disabled;
+    raw.hidden = !showingJSON;
+    const serialized = JSON.stringify(value, null, 2);
+    if (previousJSON?.value === serialized && previousJSON?.mode === showingJSON) return;
+    previousJSON = { value: serialized, mode: showingJSON };
+    if (showingJSON) raw.textContent = serialized;
+    else properties.replaceChildren(...(toggle.disabled ? [] : [group('', jsonProperties(JSON.parse(serialized), options))]));
+  }
   const save = panelSave(app, () => {
     const { state } = app;
     if (!state.project) return;
@@ -258,23 +282,30 @@ function inspector(root, app) {
     const model = state.project.models.find(({ descriptor }) => descriptor.id === modelId);
     if (model?.descriptor.assignments) return app.assignments.get(sourcePath(model, model.descriptor.assignments));
   });
-  root.append(toolbar(save.button, save.status), panel);
+  root.append(toolbar(save.button, toggle, open, save.status), panel, properties, raw);
   const inspectPage = pageProperties(panel, app);
   const inspectView = viewProperties(panel, app);
   let inspectedObjects;
   let syncAssignments = [];
-  return () => {
+  const update = () => {
     const { state, records, run } = app;
     save.update();
     const pageId = selectedPage(state);
     const viewId = app.inspectedView();
     if (viewId && state.project && state.project.resources.view.some(({ descriptor }) => descriptor.id === viewId)) {
       inspectedObjects = undefined;
-      inspectView(viewId, state.selection?.annotationId);
+      const key = state.selection?.annotationId;
+      const { draft, path } = resourceDraft(app, 'view', viewId);
+      const annotation = draft.annotations?.find((value, index) => annotationKey(value, index) === key);
+      showRecord(annotation ?? draft, () => run('editor.open', path), { selectReference: (ref) => run('selection.set', ref) });
+      inspectView(viewId, key);
       return;
     }
     if (pageId && state.project) {
       inspectedObjects = undefined;
+      const { draft, path } = resourceDraft(app, 'page', pageId);
+      const item = draft.elements.find(({ id }) => id === state.selection.elementId);
+      showRecord(item ?? draft, () => run('editor.open', path));
       inspectPage(pageId, state.selection.elementId);
       return;
     }
@@ -283,6 +314,10 @@ function inspector(root, app) {
       const path = state.selection.path;
       const item = state.project.tree.find((entry) => entry.path === path);
       if (item) {
+        const model = state.project.models.find((resource) => resource.path === path);
+        const value = path === 'project.json' ? state.project.project : app.parameterDrafts.get(path)?.draft ?? model?.descriptor;
+        showRecord(value,
+          item.kind === 'file' && /\.(json|m?js|md|txt|csv|step|stp)$/i.test(path) ? () => run('editor.open', path) : undefined);
         panel.replaceChildren(group(item.name, el('p', 'muted', path), el('p', '', item.kind === 'file' ? 'File' : 'Folder')));
         return;
       }
@@ -291,7 +326,26 @@ function inspector(root, app) {
     const resolveKey = objectKeys(all);
     const linked = new Map(all.map((record) => [objectKey(record), record]));
     const chosen = selectedObjects(state).map((ref) => linked.get(resolveKey(ref))).filter(Boolean);
-    if (!chosen.length) { inspectedObjects = undefined; message(panel, 'Select an object, file, view, or page element.'); return; }
+    if (!chosen.length) {
+      inspectedObjects = undefined;
+      showRecord();
+      message(panel, 'Select an object, file, view, or page element.');
+      return;
+    }
+    const record = chosen.length === 1 ? chosen[0] : undefined;
+    if (record) {
+      const { parts, ...published } = record;
+      const source = byId(state.project, 'model', record.modelId);
+      const hasSidecar = source.descriptor.engine !== 'rhino' || source.descriptor.stepCompanion?.objects;
+      showRecord(published, hasSidecar ? () => run('editor.openObject', record) : undefined, {
+        selectReference: (ref) => run('selection.set', linked.get(resolveKey(ref)) ?? ref),
+        showKey: (key) => all.find((item) => item.rhinoGuid === key)?.id,
+      });
+    } else {
+      const common = Object.entries(chosen[0].attributes).filter(([key, value]) =>
+        chosen.every((item) => JSON.stringify(item.attributes[key]) === JSON.stringify(value)));
+      showRecord({ attributes: Object.fromEntries(common) });
+    }
     if (inspectedObjects?.selection === state.selection && chosen.length === inspectedObjects.records.length &&
         chosen.every((record, index) => record === inspectedObjects.records[index])) {
       for (const sync of syncAssignments) sync();
@@ -299,56 +353,13 @@ function inspector(root, app) {
     }
     inspectedObjects = { selection: state.selection, records: chosen };
     syncAssignments = [];
-    const properties = chosen.length === 1 ? Object.entries(chosen[0].attributes) : Object.entries(chosen[0].attributes)
-      .filter(([name, value]) => chosen.every((record) => JSON.stringify(record.attributes[name]) === JSON.stringify(value)));
-    const table = el('dl', 'properties');
-    const renderValue = (value) => {
-      if (Array.isArray(value)) {
-        const list = el('ul', 'attribute-values');
-        for (const item of value) {
-          const row = el('li');
-          if (Array.isArray(item) && item.every((part) => part === null || typeof part !== 'object')) {
-            const vector = item.map((part) => typeof part === 'number' ? Number(part.toPrecision(6)) : part);
-            row.textContent = '(' + vector.join(', ') + ')';
-            row.title = '(' + item.join(', ') + ')';
-          } else row.append(renderValue(item));
-          list.append(row);
-        }
-        return list;
-      }
-      if (value && typeof value === 'object') {
-        const entries = el('dl', 'attribute-entries');
-        for (const [key, item] of Object.entries(value)) {
-          const source = chosen.length === 1 && all.find((record) => record.rhinoGuid === key);
-          const cell = el('dd');
-          cell.append(renderValue(item));
-          entries.append(el('dt', '', source ? source.id : key), cell);
-        }
-        return entries;
-      }
-      return document.createTextNode(String(value ?? ''));
-    };
-    if (chosen.length === 1 && chosen[0].rhinoGuid) properties.push(['rhinoGuid', chosen[0].rhinoGuid]);
-    for (const [key, value] of properties) {
-      const cell = el('dd');
-      cell.append(renderValue(value));
-      table.append(el('dt', '', key), cell);
-    }
-    const title = chosen.length === 1 ? chosen[0].id : chosen.length + ' objects selected';
-    panel.replaceChildren(group(title, table));
-    if (chosen.length === 1) {
-      const record = chosen[0];
+    panel.replaceChildren(group(record ? record.id : chosen.length + ' objects selected'));
+    if (record) {
       if (record.stepSource) {
         const { file, entity, line } = record.stepSource;
         const model = byId(state.project, 'model', record.modelId);
         panel.append(group('STEP source', button(file + ' · ' + entity + ' · line ' + line,
           () => run('editor.open', sourcePath(model, file), line))));
-      }
-      for (const [relation, refs] of Object.entries(record.relationships)) {
-        panel.append(group(relation, ...refs.map((ref) => {
-          const target = linked.get(resolveKey(ref));
-          return button(target?.id ?? ref.id, () => run('selection.set', target ?? ref));
-        })));
       }
       if (record.provenance?.file) panel.append(group('Source', button(record.provenance.file, () => {
         const model = byId(state.project, 'model', record.modelId);
@@ -381,6 +392,7 @@ function inspector(root, app) {
     }
     panel.append(assignments);
   };
+  return update;
 }
 
 function viewer(panel, app) {
@@ -526,7 +538,7 @@ function editor(panel, app) {
   const wrapKey = 'archbook:editor-wrap';
   let wrapped = false;
   try { wrapped = localStorage.getItem(wrapKey) === 'true'; } catch {}
-  const wrap = button('Word Wrap', () => app.run('editor.wrap'));
+  const wrap = button('Word Wrap', () => app.run('editor.wrap'), 'wrap-button');
   const wrapExtension = () => wrapped ? EditorView.lineWrapping : [];
   local.toggleWrap = () => {
     wrapped = !wrapped;

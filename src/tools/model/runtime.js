@@ -3,6 +3,18 @@ import { joinPath, listTree, parentPath, readJSON, writeJSON } from '../project/
 
 const digest = async (value) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', value))).join('.');
 
+export function modelExportBase(model, format) {
+  const { descriptor } = model;
+  const authored = new Set([descriptor.file, descriptor.stepCompanion?.step, descriptor.stepCompanion?.objects,
+    ...Object.values(descriptor.companions ?? {})].filter(Boolean).map((path) => sourcePath(model, path).toLowerCase()));
+  const preferred = sourcePath(model, resourceName(model));
+  const conflicts = (base) => authored.has((base + '.' + format).toLowerCase()) ||
+    (format === 'step' && authored.has((base + '.objects.json').toLowerCase()));
+  let base = preferred;
+  for (let suffix = 1; conflicts(base); suffix++) base = preferred + '-export' + (suffix === 1 ? '' : '-' + suffix);
+  return base;
+}
+
 async function modelSource(project, model) {
   const { files } = project;
   const d = model.descriptor;
@@ -237,14 +249,7 @@ export function createRuntime(initialProject, createWorker, compile, notify = ()
       const result = await worker.run(format, {});
       if (s.worker !== worker || !await fresh(id)) throw new Error('The model changed during export. Rebuild and try again.');
       const model = byId(project, 'model', id);
-      const { descriptor } = model;
-      const authored = new Set([descriptor.file, descriptor.stepCompanion?.step, descriptor.stepCompanion?.objects,
-        ...Object.values(descriptor.companions ?? {})].filter(Boolean).map((path) => sourcePath(model, path).toLowerCase()));
-      const preferred = sourcePath(model, resourceName(model));
-      const conflicts = (base) => authored.has((base + '.' + format).toLowerCase()) ||
-        (format === 'step' && authored.has((base + '.objects.json').toLowerCase()));
-      let base = preferred;
-      for (let suffix = 1; conflicts(base); suffix++) base = preferred + '-export' + (suffix === 1 ? '' : '-' + suffix);
+      const base = modelExportBase(model, format);
       const path = base + '.' + format;
       const artifacts = [path];
       let sidecar;
