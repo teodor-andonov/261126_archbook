@@ -456,44 +456,21 @@ export function createScene(upAxis = 'Z', { forExport = false } = {}) {
       const analysis = colorAnalysis;
       const entries = Object.entries(analysis.categories ?? {});
       if (analysis.range) entries.push([String(analysis.range[0]), analysis.from ?? '#d7dfd0'], [String(analysis.range[1]), analysis.to ?? '#b4513a']);
-      let y = height - (entries.length + 1) * fontSize * 1.4;
-      let x = fontSize;
-      context.fillStyle = '#263a31';
-      if (analysis.legend === 'compact') {
-        const rowHeight = fontSize * 1.5;
-        const rows = [[]];
-        const measure = (label) => context.measureText(analysis.labels?.[label] ?? label).width + fontSize * 2;
-        let rowWidth = 0;
-        for (const entry of entries) {
-          const entryWidth = measure(entry[0]);
-          if (rowWidth && rowWidth + entryWidth > width - 2 * fontSize) {
-            rows.push([]);
-            rowWidth = 0;
-          }
-          rows.at(-1).push(entry);
-          rowWidth += entryWidth;
-        }
-        y = height - fontSize - (rows.length - 1) * rowHeight;
-        for (const row of rows) {
-          x = fontSize;
-          for (const [label, color] of row) {
-            context.fillStyle = color;
-            context.fillRect(x, y - fontSize * 0.35, fontSize * 0.7, fontSize * 0.7);
-            context.fillStyle = '#263a31';
-            context.fillText(analysis.labels?.[label] ?? label, x + fontSize, y);
-            x += measure(label);
-          }
-          y += rowHeight;
-        }
-      } else {
+      const compact = analysis.legend === 'compact';
+      const size = compact ? Math.max(10, fontSize * 0.66) : fontSize;
+      const x = fontSize;
+      context.font = size + 'px Arial';
+      let y = height - (entries.length + 1) * size * 1.4;
+      if (!compact) {
+        context.fillStyle = '#263a31';
         context.fillText(analysis.attribute, x, y);
-        for (const [label, color] of entries) {
-          y += fontSize * 1.35;
-          context.fillStyle = color;
-          context.fillRect(x, y - fontSize * 0.38, fontSize * 0.8, fontSize * 0.76);
-          context.fillStyle = '#263a31';
-          context.fillText(label, x + fontSize + 3, y);
-        }
+      }
+      for (const [label, color] of entries) {
+        y += size * 1.35;
+        context.fillStyle = color;
+        context.fillRect(x, y - size * 0.38, size * 0.8, size * 0.76);
+        context.fillStyle = '#263a31';
+        context.fillText(analysis.labels?.[label] ?? label, x + size + 3, y);
       }
     }
     if (pending) {

@@ -10,4 +10,4 @@ Working View defaults to a transparent background, mid-grey surfaces and opaque 
 
 The View Inspector uses the native colour picker and exposes background opacity from 0 to 1. Older View definitions default to opaque backgrounds. Exported View PNGs preserve alpha, including when composited on a Page.
 
-Per-property views can give a category its own surface opacity through `analysis.opacity`. Set `analysis.legend` to `"compact"` to wrap colour swatches across the bottom left of the view. `analysis.labels` can supply display text for those swatches without changing category values.
+Per-property views can give a category its own surface opacity through `analysis.opacity`. Set `analysis.legend` to `"compact"` for a smaller vertical legend in the bottom left. `analysis.labels` can supply display text for those swatches without changing category values.
