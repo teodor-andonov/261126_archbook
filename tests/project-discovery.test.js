@@ -61,7 +61,7 @@ test('new projects start with a transparent Working View for current and future 
   const view = defaultView(project);
   assert.equal(view.id, project.project.defaultViewId);
   assert.equal(view.models, 'all');
-  assert.deepEqual([view.style.backgroundOpacity, view.style.mode, view.style.surface, view.style.edge], [0, 'uniform', '#808080', '#000000']);
+  assert.deepEqual([view.style.backgroundOpacity, view.style.mode, view.style.surface, view.style.edge], [0, 'override', '#808080', '#000000']);
 });
 
 test('legacy initialization recovers from a failed descriptor write and follows the View ID after a move', async (t) => {

@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { defaultCamera } from '../tools/project/views.js';
+import { defaultCamera, viewStyle } from '../tools/project/views.js';
+import { recordColor, viewColorAnalysis } from './view-colors.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
-const colors = ['#829f93', '#c4795c', '#798ea2', '#a99a79', '#a78eae', '#789f9e'];
 export const objectKey = ({ modelId, id }) => JSON.stringify([modelId, id]);
 export function objectKeys(records) {
   const aliases = new Map(records.filter(({ rhinoGuid }) => rhinoGuid)
@@ -41,22 +41,6 @@ function filterRecord(record, filter) {
   return actual === filter.value;
 }
 
-function recordColor(record, index, view) {
-  const { analysis, style = {} } = view;
-  const value = record.attributes?.[analysis?.attribute];
-  if (analysis?.categories?.[value]) return analysis.categories[value];
-  if (typeof value === 'number' && analysis?.range?.length === 2) {
-    const [min, max] = analysis.range;
-    const t = THREE.MathUtils.clamp((value - min) / (max - min || 1), 0, 1);
-    return new THREE.Color(analysis.from ?? '#d7dfd0').lerp(new THREE.Color(analysis.to ?? '#b4513a'), t);
-  }
-  if (style.mode === 'white') return '#f4f5f1';
-  if (style.mode === 'clay') return '#d6baaa';
-  if (style.mode === 'random') return colors[index % colors.length];
-  if (style.mode === 'uniform') return style.surface ?? '#b6b6b6';
-  return record.attributes?.color ?? style.surface ?? '#b6b6b6';
-}
-
 export function createScene(upAxis = 'Z', { forExport = false } = {}) {
   const renderer = new THREE.WebGLRenderer({
     alpha: true, antialias: true, preserveDrawingBuffer: forExport, logarithmicDepthBuffer: true,
@@ -87,6 +71,7 @@ export function createScene(upAxis = 'Z', { forExport = false } = {}) {
   let width = 1, height = 1;
   let settings = defaultCamera;
   let data = {};
+  let colorAnalysis;
   let resolveKey = objectKey;
   let selectionColor;
   let selectedKeys = new Set();
@@ -239,9 +224,10 @@ export function createScene(upAxis = 'Z', { forExport = false } = {}) {
     }
   }
 
-  function addGeometry(part, color, style, record, styledCurve) {
+  function addGeometry(part, color, style, record) {
     const key = objectKey(record);
     const bounds = anchors.get(key) ?? new THREE.Box3();
+    const surfaceColor = color ?? style.surface ?? '#b6b6b6';
     if (part.positions?.length && part.indices?.length) {
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute('position', new THREE.BufferAttribute(part.positions, 3));
@@ -249,7 +235,7 @@ export function createScene(upAxis = 'Z', { forExport = false } = {}) {
       geometry.computeVertexNormals();
       geometry.computeBoundingBox();
       bounds.union(geometry.boundingBox);
-      const material = appearance('mesh', color, style.opacity ?? 1);
+      const material = appearance('mesh', surfaceColor, style.opacity ?? 1);
       const mesh = new THREE.Mesh(geometry, material);
       mesh.userData = { record, selectionKey: key, kind: 'mesh', base: material };
       items.push(mesh);
@@ -263,8 +249,9 @@ export function createScene(upAxis = 'Z', { forExport = false } = {}) {
     }
     if (lines?.length && (!boundary || style.edges !== false)) {
       const lineWidth = boundary ? 1 : 2;
-      const material = appearance('line', boundary ? style.edge ?? '#444444' : style.curve ?? (styledCurve ? color : '#3f6387'),
-        boundary ? style.edgeOpacity ?? 0.65 : style.curveOpacity ?? 0.5, lineWidth);
+      const edgeColor = style.edge ?? '#444444';
+      const material = appearance('line', boundary ? edgeColor : color ?? edgeColor,
+        boundary ? style.edgeOpacity ?? 0.65 : style.curveOpacity ?? style.edgeOpacity ?? 1, lineWidth);
       const item = lineItem(lines, material);
       item.renderOrder = boundary ? 1 : 2;
       item.userData = { record, selectionKey: key, kind: 'line', base: material, boundary, lines, width: lineWidth };
@@ -275,7 +262,7 @@ export function createScene(upAxis = 'Z', { forExport = false } = {}) {
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute('position', new THREE.BufferAttribute(part.points, 3));
       geometry.computeBoundingBox();
-      const material = appearance('point', color, 1);
+      const material = appearance('point', surfaceColor, 1);
       const item = new THREE.Points(geometry, material);
       item.userData = { record, selectionKey: key, kind: 'point', base: material };
       items.push(item);
@@ -287,6 +274,8 @@ export function createScene(upAxis = 'Z', { forExport = false } = {}) {
   function setRecords(records, view = {}, interactive = {}) {
     clear();
     data = view;
+    const style = viewStyle(view);
+    colorAnalysis = viewColorAnalysis(style, view.analysis);
     resolveKey = objectKeys(records);
     const opacity = view.style?.backgroundOpacity;
     renderer.setClearColor(view.style?.background ?? '#f2f2f2',
@@ -295,13 +284,12 @@ export function createScene(upAxis = 'Z', { forExport = false } = {}) {
     const hidden = new Set([...(view.hidden ?? []), ...(interactive.hidden ?? [])].map(resolveKey));
     const selected = new Set((interactive.selection ?? []).map(resolveKey));
     const highlights = new Set((view.highlights ?? []).map(resolveKey));
-    records.forEach((record, index) => {
+    records.forEach((record) => {
       const key = objectKey(record);
       if ((wanted && !wanted.has(record.modelId)) || hidden.has(key) ||
           (interactive.isolated && !selected.has(key)) || !(view.filters ?? []).every((rule) => filterRecord(record, rule))) return;
-      const highlight = highlights.has(key);
-      const color = highlight ? '#2563eb' : recordColor(record, index, view);
-      for (const part of record.parts) addGeometry(part, color, view.style ?? {}, record, highlight || Boolean(view.analysis || record.attributes?.color));
+      const color = highlights.has(key) ? '#2563eb' : recordColor(record, key, style, colorAnalysis);
+      for (const part of record.parts) addGeometry(part, color, style, record);
     });
     for (const box of anchors.values()) bounds.union(box);
     bounds.getCenter(boundsCentre);
@@ -461,8 +449,8 @@ export function createScene(upAxis = 'Z', { forExport = false } = {}) {
         }
       }
     }
-    if (data.analysis?.legend) {
-      const analysis = data.analysis;
+    if (colorAnalysis?.legend) {
+      const analysis = colorAnalysis;
       const entries = Object.entries(analysis.categories ?? {});
       if (analysis.range) entries.push([String(analysis.range[0]), analysis.from ?? '#d7dfd0'], [String(analysis.range[1]), analysis.to ?? '#b4513a']);
       let y = height - (entries.length + 1) * fontSize * 1.4;
