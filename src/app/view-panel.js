@@ -1,5 +1,5 @@
 import { resourceName } from '../tools/project/project.js';
-import { viewStyle } from '../tools/project/views.js';
+import { viewModelStatus, viewStyle } from '../tools/project/views.js';
 import { ArrowUpRight, Box, Camera, CircleDot, Copy, Download, Eye, Minus, MousePointer2, Plus, Trash2, Type } from 'lucide';
 import { el, field, group, iconButton, input, jsonInput, select, toolbar } from './dom.js';
 import { showMenu } from './context-menu.js';
@@ -7,7 +7,7 @@ import { resourceDraft } from './page-drafts.js';
 import { annotationKey, createScene } from './scene.js';
 import { viewerSelectionColor } from './selection-highlight.js';
 import { panelSave } from './panel-save.js';
-import { objectPropertyOptions } from './view-colors.js';
+import { appearanceEditor } from './appearance-editor.js';
 
 const tools = [
   ['select', 'Select annotation', MousePointer2], ['label', 'Label', Type], ['point', 'Point', CircleDot],
@@ -23,6 +23,7 @@ export function buildViewPanel(panel, app) {
   const { run, state } = app;
   const frame = el('div', 'viewer-frame view-canvas');
   const overlay = el('canvas', 'viewer-overlay');
+  const banner = el('div', 'viewer-caption');
   const empty = el('p', 'empty', 'Open or create a saved view.');
   const hint = el('span', 'muted');
   hint.setAttribute('aria-live', 'polite');
@@ -124,7 +125,7 @@ export function buildViewPanel(panel, app) {
     });
     stage.canvas.addEventListener('pointerup', clickCanvas);
     stage.canvas.addEventListener('pointercancel', () => { start = undefined; });
-    frame.replaceChildren(stage.canvas, overlay);
+    frame.replaceChildren(stage.canvas, overlay, banner);
     resize();
   }
 
@@ -151,7 +152,9 @@ export function buildViewPanel(panel, app) {
       cameraSignature = signature;
     }
     const nextRecords = app.records();
-    const nextDisplay = JSON.stringify([view.models, view.style, view.hidden, view.filters, view.highlights, view.analysis, view.objectLocks]);
+    banner.textContent = viewModelStatus(view, state.project, state.runtime?.states).message;
+    banner.hidden = !banner.textContent;
+    const nextDisplay = JSON.stringify([view.models, view.style, view.hidden, view.filters, view.highlights, view.analysis, view.objectLocks, view.appearanceRules, view.legend]);
     if (loaded !== view || displaySignature !== nextDisplay || records.length !== nextRecords.length ||
         records.some((item, index) => item !== nextRecords[index])) {
       stage.setRecords(nextRecords, view);
@@ -285,59 +288,36 @@ export function viewProperties(panel, app) {
       const changeStyle = (property, value) => update({ style: { ...viewStyle(view), [property]: value } });
       const style = (label, property, control, fallback) =>
         bind(label, control, () => viewStyle(view)[property] ?? fallback, (value) => changeStyle(property, value));
-      appearance.append(style('Mode', 'mode', select([
-        ['material', 'Material'], ['override', 'Override'], ['random', 'Random'], ['property', 'Per property'],
-      ]), 'material'));
-      const propertySelect = select([]);
-      const propertyValue = () => {
-        const path = viewStyle(view).property;
-        return JSON.stringify(Array.isArray(path) ? path : []);
-      };
-      let propertyRecords = [];
-      let propertyModels;
-      let selectedProperty;
-      function syncPropertyOptions() {
-        if (viewStyle(view).mode !== 'property') return;
-        const records = app.records();
-        const selected = propertyValue();
-        const models = JSON.stringify(view.models);
-        if (models === propertyModels && selected === selectedProperty && records.length === propertyRecords.length &&
-            records.every((record, index) => record === propertyRecords[index])) return;
-        const options = objectPropertyOptions(records, view.models);
-        if (selected !== '[]' && !options.some(([key]) => key === selected)) options.unshift([selected, JSON.parse(selected).join(' › ')]);
-        propertySelect.replaceChildren(new Option('Choose a property', '[]'),
-          ...options.map(([key, label]) => new Option(label, key)));
-        propertySelect.value = selected;
-        propertyModels = models;
-        propertyRecords = records;
-        selectedProperty = selected;
-      }
-      syncPropertyOptions();
-      const propertyField = bind('Colour by property', propertySelect, propertyValue,
-        (value) => changeStyle('property', JSON.parse(value)));
-      const showProperty = () => { propertyField.hidden = viewStyle(view).mode !== 'property'; };
-      showProperty();
-      controls.push(syncPropertyOptions, showProperty);
-      appearance.append(propertyField);
-      for (const [key, label, fallback] of [['background', 'Background', '#f2f2f2'], ['surface', 'Surfaces', '#b6b6b6'], ['edge', 'Edges', '#444444']]) {
-        appearance.append(style(label, key, input('', 'color'), fallback));
-        if (key === 'background') {
-          const opacity = input('', 'number');
-          opacity.min = 0;
-          opacity.max = 1;
-          opacity.step = 'any';
-          appearance.append(style('Background opacity', 'backgroundOpacity', opacity, 1));
+      for (const [title, color, alpha, show, fallback, defaultAlpha] of [
+        ['Background', 'background', 'backgroundOpacity', 'backgroundShow', '#f2f2f2', 1],
+        ['Surfaces', 'surface', 'opacity', 'surfaceShow', '#b6b6b6', 1],
+        ['Surface edges', 'edge', 'edgeOpacity', 'edges', '#444444', 0.65],
+        ['Curves', 'curveColor', 'curveOpacity', 'curveShow', '#444444', 1],
+      ]) {
+        const section = el('fieldset', 'appearance-defaults');
+        const opacity = input('', 'number');
+        opacity.min = 0;
+        opacity.max = 1;
+        opacity.step = 'any';
+        section.append(el('legend', '', title),
+          style('Color', color, input('', 'color'), color === 'curveColor' ? viewStyle(view).edge ?? fallback : fallback),
+          style('Opacity', alpha, opacity, alpha === 'curveOpacity' ? viewStyle(view).edgeOpacity ?? defaultAlpha : defaultAlpha),
+          style('Show', show, input('', 'checkbox'), true));
+        if (color === 'curveColor') {
+          const thickness = input('', 'number');
+          thickness.min = 0.1;
+          thickness.step = 'any';
+          section.append(style('Thickness', 'curveThickness', thickness, 2));
         }
+        appearance.append(section);
       }
-      const opacity = input('', 'number');
-      opacity.min = 0;
-      opacity.max = 1;
-      opacity.step = 'any';
-      appearance.append(style('Surface opacity', 'opacity', opacity, 1),
-        style('Show edges', 'edges', input('', 'checkbox'), true));
-      const details = group('Visibility and analysis',
+      const appearanceRules = appearanceEditor(view, app, update);
+      appearanceRules.sync();
+      controls.push(appearanceRules.sync);
+      const details = group('Visibility',
         edit('Hidden objects', 'hidden', jsonInput([]), []), edit('Filters', 'filters', jsonInput([]), []),
-        edit('Analysis colours and legend', 'analysis', jsonInput({}), {}), edit('Highlighted objects', 'highlights', jsonInput([]), []));
+        edit('Highlighted objects', 'highlights', jsonInput([]), []));
+
       details.append(bind('Object lock overrides', jsonInput([]), () => view.objectLocks ?? [], (value) => {
         if (!Array.isArray(value) || value.some((rule) => typeof rule?.modelId !== 'string' || !rule.modelId ||
             (rule.id !== undefined && (typeof rule.id !== 'string' || !rule.id)) || typeof rule.locked !== 'boolean')) {
@@ -345,7 +325,7 @@ export function viewProperties(panel, app) {
         }
         update({ objectLocks: value });
       }));
-      panel.replaceChildren(rendered, camera, references, appearance, details);
+      panel.replaceChildren(rendered, camera, references, appearance, appearanceRules.section, appearanceRules.legend, details);
     }
     sync = () => controls.forEach((control) => control());
   };

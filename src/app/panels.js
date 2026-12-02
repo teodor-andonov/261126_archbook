@@ -3,7 +3,7 @@ import { resourceName } from '../tools/project/project.js';
 import {
   Box, Braces, ChevronDown, ChevronRight, CircleStop, Copy, Download,
   Eye, EyeOff, File, FileCode, FileText, Focus, Folder, FolderOpen, FolderPlus,
-  Layers3, Move, Play, RefreshCw, RotateCcw, Scan, SquarePlus, Trash2, WrapText, X,
+  Layers3, Lock, LockOpen, Move, Play, RefreshCw, RotateCcw, Scan, SquarePlus, Trash2, WrapText, X,
 } from 'lucide';
 import { basicSetup, EditorView } from 'codemirror';
 import { javascript } from '@codemirror/lang-javascript';
@@ -19,7 +19,7 @@ import { selectedObjects, selectedPage } from './selection.js';
 import { showMenu } from './context-menu.js';
 import { annotationKey, createScene, objectKey, objectKeys } from './scene.js';
 import { viewerSelectionColor } from './selection-highlight.js';
-import { defaultCamera, workingView } from '../tools/project/views.js';
+import { defaultCamera, viewModelStatus, viewObjectLocks, workingView } from '../tools/project/views.js';
 import { resourceDraft } from './page-drafts.js';
 import { panelSave } from './panel-save.js';
 import { jsonProperties } from './inspector-json.js';
@@ -160,10 +160,13 @@ function objectsPanel(panel, app) {
     const all = records();
     const models = state.project?.models ?? [];
     const selected = new Set(selectedObjects(state).map(objectKey));
-    const hidden = new Set((view?.hidden ?? [...state.hidden]).map(objectKeys(all)));
+    const resolveKey = objectKeys(all);
+    const hidden = new Set((view?.hidden ?? [...state.hidden]).map(resolveKey));
+    const locks = view?.objectLocks ?? (view ? [] : state.workingObjectLocks ?? []);
+    const isLocked = viewObjectLocks({ objectLocks: locks }, resolveKey);
     const modelScope = Array.isArray(view?.models) ? new Set(view.models) : null;
     const signature = JSON.stringify([query, facet.value, models.map(resourceName), [...expanded],
-      [...selected], [...hidden], view?.models]);
+      [...selected], [...hidden], view?.models, locks]);
     if (signature === lastSignature && all.length === lastRecords.length &&
         all.every((record, index) => record === lastRecords[index])) return;
     lastSignature = signature;
@@ -182,22 +185,36 @@ function objectsPanel(panel, app) {
       const visible = modelId && view ? !modelScope || modelScope.has(modelId) : members.some(shown);
       const wrap = el('div', 'object-tree-row');
       wrap.style.paddingInlineStart = (depth * 12) + 'px';
-      const name = record ? button(label, (event) => run('selection.set', record, event.ctrlKey || event.metaKey || event.shiftKey), 'tree-entry') :
-        button(label, () => { expanded.has(key) ? expanded.delete(key) : expanded.add(key); update(); }, 'tree-entry');
+      const name = button(label, (event) => {
+        const append = event.ctrlKey || event.metaKey || event.shiftKey;
+        if (record) run('selection.set', record, append);
+        else if (members.length) run('selection.group', members, append);
+        else if (modelId) run('selection.resource', models.find(({ descriptor }) => descriptor.id === modelId)?.path);
+      }, 'tree-entry');
       name.dataset.control = key;
       name.title = label;
-      if (record && selected.has(objectKey(record))) name.classList.add('selected');
-      if (!record) {
-        name.prepend(icon(open ? ChevronDown : ChevronRight));
-        name.setAttribute('aria-expanded', String(open));
-      }
+      name.prepend(icon(record ? Box : modelId ? Folder : Layers3));
+      if (members.length && members.every((item) => selected.has(objectKey(item)))) name.classList.add('selected');
+      const arrow = children && entries.length ? iconButton(open ? ChevronDown : ChevronRight,
+        (open ? 'Collapse ' : 'Expand ') + label, () => {
+          expanded.has(key) ? expanded.delete(key) : expanded.add(key);
+          update();
+        }, 'object-tree-arrow') : el('span', 'object-tree-arrow');
+      arrow.dataset.control = key + ':expand';
+      if (arrow.tagName === 'BUTTON') arrow.setAttribute('aria-expanded', String(open));
       const eyeLabel = (visible ? 'Hide ' : 'Show ') + label;
       const eye = iconButton(visible ? Eye : EyeOff, eyeLabel, () => run('view.visibility', members, !visible, modelId));
       eye.dataset.control = key + ':visibility';
       eye.disabled = !members.length && (!modelId || !view);
       const frame = iconButton(Focus, 'Frame ' + label, () => app.frameRecords(entries));
       frame.disabled = !entries.some(shown);
-      wrap.append(name, eye, frame);
+      const lockedCount = members.reduce((count, item) => count + Number(isLocked(item, objectKey(item))), 0);
+      const locked = members.length > 0 && lockedCount === members.length;
+      const lock = iconButton(locked ? Lock : LockOpen, (locked ? 'Unlock ' : 'Lock ') + label,
+        () => run('view.lock', members, !locked, modelId));
+      lock.disabled = !members.length;
+      lock.setAttribute('aria-pressed', locked ? 'true' : lockedCount ? 'mixed' : 'false');
+      wrap.append(arrow, name, eye, frame, lock);
       if (record) {
         name.oncontextmenu = (event) => {
           event.preventDefault();
@@ -216,24 +233,35 @@ function objectsPanel(panel, app) {
       const id = model.descriptor.id;
       const label = resourceName(model);
       const entries = modelRecords.get(id) ?? [];
-      const groups = new Map();
-      const matching = new Map();
+      const root = { groups: new Map(), visible: new Set(), leaves: [] };
       for (const record of entries) {
         const names = facet.value === 'group' ? record.groups : [record[facet.value]];
         for (const groupLabel of names?.some(Boolean) ? names : ['Uncategorised']) {
-          if (!groups.has(groupLabel)) groups.set(groupLabel, []);
-          groups.get(groupLabel).push(record);
-          if (query && ![label, groupLabel, record.id, record.name, record.rhinoGuid, record.type].join(' ').toLowerCase().includes(query)) continue;
-          if (!matching.has(groupLabel)) matching.set(groupLabel, []);
-          matching.get(groupLabel).push(record);
+          const matches = !query || [label, groupLabel, record.id, record.name, record.rhinoGuid, record.type].join(' ').toLowerCase().includes(query);
+          const path = facet.value === 'layer' ? groupLabel.split('::').filter(Boolean) : [groupLabel];
+          let node = root;
+          if (matches) root.visible.add(record);
+          for (const segment of path) {
+            if (!node.groups.has(segment)) node.groups.set(segment, { groups: new Map(), members: [], visible: [], leaves: [] });
+            node = node.groups.get(segment);
+            node.members.push(record);
+            if (matches) node.visible.push(record);
+          }
+          if (matches) node.leaves.push(record);
         }
       }
-      if (query && !matching.size) return [];
-      return row(label, JSON.stringify([id]), 0, entries, { modelId: id, children: () =>
-        [...matching].flatMap(([name, visible]) => row(name, JSON.stringify([id, facet.value, name]), 1, visible,
-          { members: groups.get(name), children: () => visible.flatMap((record) => row(record.id,
-            JSON.stringify([id, facet.value, name, record.id]), 2, [record], { record })) })),
-      });
+      function children(node, path, depth) {
+        return [...node.groups].flatMap(([name, child]) => {
+          if (!child.visible.length) return [];
+          const key = [...path, name];
+          return row(name, JSON.stringify(key), depth, child.visible, { members: child.members,
+            children: () => children(child, key, depth + 1) });
+        }).concat(node.leaves.flatMap((record) =>
+          row(record.id, JSON.stringify([...path, { id: record.id }]), depth, [record], { record })));
+      }
+      if (query && !root.visible.size) return [];
+      return row(label, JSON.stringify([id]), 0, [...root.visible], { modelId: id, members: entries,
+        children: () => children(root, [id, facet.value], 1) });
     });
     results.replaceChildren(...rows);
     if (!rows.length) results.append(el('p', 'empty', query ? 'No matching objects.' : 'Open a project to inspect its objects.'));
@@ -279,6 +307,8 @@ function inspector(root, app) {
     const model = state.project.models.find(({ descriptor }) => descriptor.id === modelId);
     const build = state.runtime.states.get(modelId);
     if (build?.scope != null || build?.status === 'building') return;
+    const settings = app.parameterDrafts.get(model?.path);
+    if (app.saves.canSave(settings)) return settings;
     if (model?.descriptor.assignments) return app.assignments.get(sourcePath(model, model.descriptor.assignments));
   });
   root.append(toolbar(save.button, toggle, save.status), panel, properties, raw);
@@ -376,6 +406,13 @@ function inspector(root, app) {
       })));
     }
     if (!chosen.every((record) => record.modelId === chosen[0].modelId)) return;
+    if (editableResult) {
+      const locked = input('', 'checkbox');
+      locked.checked = chosen.every((item) => item.locked === true);
+      locked.indeterminate = !locked.checked && chosen.some((item) => item.locked === true);
+      locked.onchange = () => run('object.lock', chosen[0].modelId, chosen.map(({ id }) => id), locked.checked);
+      panel.append(group('Object properties', field('Locked in all views', locked)));
+    }
     const { descriptor } = byId(state.project, 'model', chosen[0].modelId);
     if (!descriptor.assignments || !descriptor.editable?.length) return;
     if (!editableResult || (build?.assignmentKeys && chosen.some(({ id }) => !Object.hasOwn(build.assignmentKeys, id)))) return;
@@ -508,7 +545,8 @@ function viewer(panel, app) {
     const available = state.project?.resources.view ?? [];
     const all = records();
     const saved = available.find(({ descriptor }) => descriptor.id === state.viewerView)?.descriptor;
-    const draft = saved ? resourceDraft(app, 'view', saved.id).draft : fallback;
+    const draft = saved ? resourceDraft(app, 'view', saved.id).draft :
+      { ...fallback, objectLocks: state.workingObjectLocks };
     const camera = draft.camera ?? defaultCamera;
     const signature = JSON.stringify(camera);
     if (active !== saved?.id || activeRevision !== state.viewerViewRevision || loadedProject !== state.project?.files || cameraSignature !== signature) {
@@ -535,10 +573,10 @@ function viewer(panel, app) {
     }
     selectionColor = viewerSelectionColor(overlay);
     stage.setSelection(selection, selectionColor);
-    summary.textContent = all.length ? all.length + ' objects' : '';
-    const stale = [...(state.runtime?.states ?? [])].filter(([, model]) => model.records.length && model.status !== 'ready');
-    banner.textContent = !state.project ? 'Open a project or load the sample from Commands.' : !all.length
-      ? 'Build a model to see its geometry.' : stale.length ? 'Retained results: ' + stale.map(([id, model]) => id + ' (' + model.status + ')').join(', ') : '';
+    const { ids, message } = viewModelStatus(draft, state.project, state.runtime?.states);
+    const count = all.reduce((total, record) => total + Number(ids.has(record.modelId)), 0);
+    summary.textContent = count ? count + ' objects' : '';
+    banner.textContent = state.project ? message : 'Open a project or load the sample from Commands.';
     banner.hidden = !banner.textContent;
     if (app.pendingFrame?.panel === 'viewer') {
       stage.frame(app.pendingFrame.references);

@@ -97,6 +97,7 @@ const saves = createDraftSaves({
   },
   changed: render,
 });
+const lockPreviews = new WeakMap();
 window.addEventListener('beforeunload', (event) => {
   if (saves.entries().length) { event.preventDefault(); event.returnValue = true; }
 });
@@ -120,7 +121,20 @@ const app = {
     app.pendingFrame = { panel, references };
     openPanel(panel);
   },
-  records: () => [...(state.runtime?.states.values() ?? [])].flatMap(({ records }) => records),
+  records: () => [...(state.runtime?.states ?? [])].flatMap(([id, { records }]) => {
+    const model = state.project?.models.find(({ descriptor }) => descriptor.id === id);
+    const properties = app.parameterDrafts.get(model?.path)?.draft.objectProperties ?? model?.descriptor.objectProperties;
+    if (!properties) return records;
+    return records.map((record) => {
+      const locked = Object.hasOwn(properties, record.id) ? properties[record.id]?.locked : undefined;
+      if (typeof locked !== 'boolean' || locked === record.locked) return record;
+      const cached = lockPreviews.get(record);
+      if (cached?.locked === locked) return cached;
+      const preview = { ...record, locked };
+      lockPreviews.set(record, preview);
+      return preview;
+    });
+  }),
 };
 const popupPanel = el('section', 'panel panel-commands');
 panelBody.append(popupPanel);
@@ -366,7 +380,7 @@ function attach(project) {
     render();
   });
   context.update({
-    project, runtime, activeModel: project.models[0]?.descriptor.id, selection: null, hidden: new Set(),
+    project, runtime, activeModel: project.models[0]?.descriptor.id, selection: null, hidden: new Set(), workingObjectLocks: [],
     isolated: false, activeView: null, activePage: null, viewerView: defaultView(project)?.id ?? null,
   });
   for (const diagnostic of project.diagnostics) log(JSON.stringify(diagnostic), 'warning');
@@ -702,6 +716,17 @@ add('selection.set', 'Select object', (record, append = false) => {
   }
   context.update({ selection: refs.length ? { type: 'objects', refs } : null, isolated: refs.length > 0 && state.isolated });
 }, ready);
+add('selection.group', 'Select objects', (records, append = false) => {
+  const refs = new Map((append ? selectedObjects(state) : []).map((reference) => [objectKey(reference), reference]));
+  const remove = append && records.every((record) => refs.has(objectKey(record)));
+  for (const { modelId, id } of records) {
+    const key = objectKey({ modelId, id });
+    if (remove) refs.delete(key);
+    else refs.set(key, { modelId, id });
+  }
+  context.update({ selection: refs.size ? { type: 'objects', refs: [...refs.values()] } : null,
+    isolated: refs.size > 0 && state.isolated });
+}, ready);
 add('selection.page', 'Select page or element', (pageId, elementId) => {
   if (!pageId) return;
   context.update({
@@ -746,8 +771,32 @@ add('viewer.view', 'Activate a saved view', async (id) => {
   const next = id ?? defaultView(state.project)?.id ?? null;
   await discardView(state.viewerView, next);
   context.update({ viewerView: next, viewerViewRevision: (state.viewerViewRevision ?? 0) + 1,
-    selection: null, hidden: new Set(), isolated: false });
+    selection: null, hidden: new Set(), workingObjectLocks: [], isolated: false });
   openPanel('viewer');
+}, ready);
+add('object.lock', 'Edit global object lock', async (modelId, ids, locked) => {
+  const project = state.project;
+  const model = byId(project, 'model', modelId);
+  const build = state.runtime.states.get(modelId);
+  if (!ids.length || build?.scope != null || build?.status === 'building') return;
+  const raw = app.parameterDrafts.has(model.path) ? undefined : await project.files.readText(model.path);
+  if (project.files !== state.project?.files || build?.scope != null || build?.status === 'building') return;
+  let entry = app.parameterDrafts.get(model.path);
+  if (!entry) {
+    const draft = JSON.parse(raw.replace(/^\uFEFF/, ''));
+    const legacy = typeof draft.parameters === 'string'
+      ? JSON.parse((await project.files.readText(sourcePath(model, draft.parameters))).replace(/^\uFEFF/, '')) : undefined;
+    if (project.files !== state.project?.files || build?.scope != null || build?.status === 'building') return;
+    entry = app.parameterDrafts.get(model.path) ?? { path: model.path, savedText: raw, draft, legacy };
+    app.parameterDrafts.set(model.path, entry);
+  }
+  const properties = { ...entry.draft.objectProperties };
+  for (const id of ids) {
+    Object.defineProperty(properties, id, { enumerable: true, configurable: true,
+      value: { ...(Object.hasOwn(properties, id) ? properties[id] : {}), locked } });
+  }
+  entry.draft.objectProperties = properties;
+  app.markDraft(entry, 'object properties for ' + resourceName(model));
 }, ready);
 add('object.assign', 'Edit object assignments', async (modelId, ids, field, value) => {
   if (!modelId || !ids?.length) return;
@@ -915,6 +964,19 @@ add('view.visibility', 'Set view visibility', (records, visible, modelId) => {
     patch.hidden = [...hidden.values()];
   }
   return commands.run('view.properties.edit', id, patch);
+}, ready);
+add('view.lock', 'Set view lock', (records, locked, modelId) => {
+  const id = app.editingView();
+  const view = id ? resourceDraft(app, 'view', id).draft : null;
+  const previous = view?.objectLocks ?? (id ? [] : state.workingObjectLocks ?? []);
+  const resolveKey = objectKeys(records);
+  const targets = new Set(records.map(objectKey));
+  const objectLocks = previous.filter((rule) => modelId ? rule.modelId !== modelId :
+    rule.id === undefined || !targets.has(resolveKey(rule)));
+  if (modelId) objectLocks.push({ modelId, locked });
+  else for (const { modelId, id } of records) objectLocks.push({ modelId, id, locked });
+  if (id) return commands.run('view.properties.edit', id, { objectLocks });
+  context.update({ workingObjectLocks: objectLocks });
 }, ready);
 add('view.annotation.add', 'Add view annotation', async (id = state.activeView, data) => {
   if (!data) { openPanel('view'); queueMicrotask(() => app.viewTool?.('label')); return; }

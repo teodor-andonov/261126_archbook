@@ -61,3 +61,60 @@ export function recordColor(record, key, style, analysis) {
   const category = style.property.at(-1) === 'tags' && Array.isArray(value) ? [...new Set(value)].sort() : value;
   return paletteColor(JSON.stringify(orderedValue(category)));
 }
+
+export const appearanceTargets = {
+  background: ['color', 'opacity', 'show'],
+  surfaces: ['color', 'opacity', 'show'],
+  surfaceEdges: ['color', 'opacity', 'show'],
+  curves: ['color', 'opacity', 'show', 'thickness'],
+};
+
+function propertyValue(record, path) {
+  return path.reduce((value, name) => value != null && Object.hasOwn(value, name) ? value[name] : undefined, record);
+}
+
+export function appearanceGroup(record, path) {
+  if (path != null && !Array.isArray(path)) return;
+  if (!path?.length) return { key: '', label: '' };
+  const value = propertyValue(record, path);
+  if (value == null || value === '' || (Array.isArray(value) && !value.length)) return;
+  const scalarKey = (item) => item && typeof item === 'object' ? JSON.stringify(orderedValue(item)) : String(item);
+  if (!Array.isArray(value)) {
+    const key = scalarKey(value);
+    return { key, label: key };
+  }
+  const items = [...new Set(value.map((item) => JSON.stringify(orderedValue(item))))].sort();
+  const labels = items.map((item) => scalarKey(JSON.parse(item)));
+  return { key: items.length === 1 ? labels[0] : '[' + items.join(',') + ']', label: labels.join(', ') };
+}
+
+export function applyAppearanceRules(settings, rules, target, record) {
+  let result = settings;
+  for (const rule of rules) {
+    if (rule?.geometry !== target || !appearanceTargets[target].includes(rule.property)) continue;
+    if (Array.isArray(rule.filter) && rule.filter.some((filter) => {
+      const { path, value, operator } = filter ?? {};
+      if (!record || !Array.isArray(path)) return true;
+      const actual = propertyValue(record, path);
+      const matches = JSON.stringify(actual) === JSON.stringify(value) ||
+        (Array.isArray(actual) && actual.includes(value));
+      return operator === 'neq' ? matches : !matches;
+    })) continue;
+    const group = rule.groupBy?.length && !record ? undefined : appearanceGroup(record, rule.groupBy);
+    if (group === undefined) continue;
+    let value = rule.value;
+    if (rule.mode === 'random') {
+      if (rule.property !== 'color') continue;
+      value = paletteColor(JSON.stringify([rule.seed ?? 0, group.key]));
+    } else if (rule.groupBy?.length) {
+      value = rule.values && Object.hasOwn(rule.values, group.key) ? rule.values[group.key] : undefined;
+    }
+    if (rule.property === 'color' && typeof value !== 'string' ||
+        rule.property === 'show' && typeof value !== 'boolean' ||
+        rule.property === 'opacity' && !Number.isFinite(value) ||
+        rule.property === 'thickness' && !(Number.isFinite(value) && value > 0)) continue;
+    if (result === settings) result = { ...settings };
+    result[rule.property] = rule.property === 'opacity' ? MathUtils.clamp(value, 0, 1) : value;
+  }
+  return result;
+}

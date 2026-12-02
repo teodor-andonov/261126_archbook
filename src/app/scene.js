@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { defaultCamera, viewObjectLocks, viewStyle } from '../tools/project/views.js';
-import { recordColor, viewColorAnalysis } from './view-colors.js';
+import { appearanceGroup, applyAppearanceRules, recordColor, viewColorAnalysis } from './view-colors.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
@@ -19,6 +19,14 @@ export function objectKeys(records) {
 export const annotationKey = (annotation, index) => annotation.id ?? 'legacy:' + index;
 
 const vector = (value) => new THREE.Vector3(...value);
+
+function partHasAppearanceTarget(part, target) {
+  const surface = part.positions?.length && part.indices?.length;
+  const boundary = part.boundary ?? Boolean(surface);
+  if (target === 'surfaces') return Boolean(surface || part.points?.length);
+  if (target === 'curves') return !boundary && Boolean(part.lines?.length);
+  return boundary && Boolean(part.lines?.length || (surface && part.inferEdges !== false));
+}
 
 function outlineAnnotationPath(context, path, color, width = 0) {
   if (!color) return;
@@ -72,6 +80,7 @@ export function createScene(upAxis = 'Z', { forExport = false } = {}) {
   let settings = defaultCamera;
   let data = {};
   let colorAnalysis;
+  const legendColors = new Map();
   let resolveKey = objectKey;
   let selectionColor;
   let selectedKeys = new Set();
@@ -224,45 +233,49 @@ export function createScene(upAxis = 'Z', { forExport = false } = {}) {
     }
   }
 
-  function addGeometry(part, color, style, record, locked) {
+  function addGeometry(part, styles, record, locked) {
     const key = objectKey(record);
     const bounds = anchors.get(key) ?? new THREE.Box3();
-    const surfaceColor = color ?? style.surface ?? '#b6b6b6';
+    const { surfaces, surfaceEdges, curves } = styles;
+    let meshGeometry;
     if (part.positions?.length && part.indices?.length) {
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute('position', new THREE.BufferAttribute(part.positions, 3));
       geometry.setIndex(new THREE.BufferAttribute(part.indices, 1));
-      geometry.computeVertexNormals();
       geometry.computeBoundingBox();
       bounds.union(geometry.boundingBox);
-      const material = appearance('mesh', surfaceColor, style.opacity ?? 1);
-      const mesh = new THREE.Mesh(geometry, material);
-      mesh.userData = { record, selectionKey: key, kind: 'mesh', base: material, locked };
-      items.push(mesh);
+      meshGeometry = geometry;
+      if (surfaces.show) {
+        geometry.computeVertexNormals();
+        const material = appearance('mesh', surfaces.color, surfaces.opacity);
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.userData = { record, selectionKey: key, kind: 'mesh', base: material, locked };
+        items.push(mesh);
+      }
     }
     const boundary = part.boundary ?? Boolean(part.positions?.length);
+    const stroke = boundary ? surfaceEdges : curves;
     let lines = part.lines;
-    if (!lines?.length && boundary && part.inferEdges !== false && style.edges !== false && part.indices?.length) {
-      const edges = new THREE.EdgesGeometry(items.at(-1).geometry, 22);
+    if (!lines?.length && boundary && part.inferEdges !== false && stroke.show && meshGeometry) {
+      const edges = new THREE.EdgesGeometry(meshGeometry, 22);
       lines = edges.getAttribute('position').array;
       edges.dispose();
     }
-    if (lines?.length && (!boundary || style.edges !== false)) {
-      const lineWidth = boundary ? 1 : 2;
-      const edgeColor = style.edge ?? '#444444';
-      const material = appearance('line', boundary ? edgeColor : color ?? edgeColor,
-        boundary ? style.edgeOpacity ?? 0.65 : style.curveOpacity ?? style.edgeOpacity ?? 1, lineWidth);
+    if (lines?.length && stroke.show) {
+      const lineWidth = boundary ? 1 : stroke.thickness;
+      const material = appearance('line', stroke.color, stroke.opacity, lineWidth);
       const item = lineItem(lines, material);
       item.renderOrder = boundary ? 1 : 2;
       item.userData = { record, selectionKey: key, kind: 'line', base: material, boundary, lines, width: lineWidth, locked };
       items.push(item);
       bounds.union(item.geometry.boundingBox);
     }
-    if (part.points?.length) {
+    if (!surfaces.show) meshGeometry?.dispose();
+    if (part.points?.length && surfaces.show) {
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute('position', new THREE.BufferAttribute(part.points, 3));
       geometry.computeBoundingBox();
-      const material = appearance('point', surfaceColor, 1);
+      const material = appearance('point', surfaces.color, surfaces.opacity);
       const item = new THREE.Points(geometry, material);
       item.userData = { record, selectionKey: key, kind: 'point', base: material, locked };
       items.push(item);
@@ -276,11 +289,14 @@ export function createScene(upAxis = 'Z', { forExport = false } = {}) {
     data = view;
     const style = viewStyle(view);
     colorAnalysis = viewColorAnalysis(style, view.analysis);
+    legendColors.clear();
+    const rules = Array.isArray(view.appearanceRules) ? view.appearanceRules : [];
     resolveKey = objectKeys(records);
     const isLocked = viewObjectLocks(view, resolveKey);
-    const opacity = view.style?.backgroundOpacity;
-    renderer.setClearColor(view.style?.background ?? '#f2f2f2',
-      Number.isFinite(opacity) ? THREE.MathUtils.clamp(opacity, 0, 1) : 1);
+    const background = applyAppearanceRules({
+      color: style.background ?? '#f2f2f2', opacity: style.backgroundOpacity ?? 1, show: style.backgroundShow !== false,
+    }, rules, 'background');
+    renderer.setClearColor(background.color, background.show ? THREE.MathUtils.clamp(background.opacity, 0, 1) : 0);
     const wanted = Array.isArray(view.models) ? new Set(view.models) : null;
     const hidden = new Set([...(view.hidden ?? []), ...(interactive.hidden ?? [])].map(resolveKey));
     const selected = new Set((interactive.selection ?? []).map(resolveKey));
@@ -289,12 +305,36 @@ export function createScene(upAxis = 'Z', { forExport = false } = {}) {
       const key = objectKey(record);
       if ((wanted && !wanted.has(record.modelId)) || hidden.has(key) ||
           (interactive.isolated && !selected.has(key)) || !(view.filters ?? []).every((rule) => filterRecord(record, rule))) return;
-      const color = highlights.has(key) ? '#2563eb' : recordColor(record, key, style, colorAnalysis);
+      const color = recordColor(record, key, style, colorAnalysis);
       const categoryOpacity = colorAnalysis?.opacity?.[record.attributes?.[colorAnalysis.attribute]];
-      const objectStyle = Number.isFinite(categoryOpacity)
-        ? { ...style, opacity: THREE.MathUtils.clamp(categoryOpacity, 0, 1) } : style;
+      const edgeColor = style.edge ?? '#444444';
+      const styles = {
+        surfaces: applyAppearanceRules({
+          color: color ?? style.surface ?? '#b6b6b6',
+          opacity: Number.isFinite(categoryOpacity) ? THREE.MathUtils.clamp(categoryOpacity, 0, 1) : style.opacity ?? 1,
+          show: style.surfaceShow !== false,
+        }, rules, 'surfaces', record),
+        surfaceEdges: applyAppearanceRules({
+          color: edgeColor, opacity: style.edgeOpacity ?? 0.65, show: style.edges !== false,
+        }, rules, 'surfaceEdges', record),
+        curves: applyAppearanceRules({
+          color: color ?? style.curveColor ?? edgeColor, opacity: style.curveOpacity ?? style.edgeOpacity ?? 1,
+          show: style.curveShow !== false, thickness: style.curveThickness ?? 2,
+        }, rules, 'curves', record),
+      };
+      const legend = view.legend;
+      const geometry = legend?.geometry ?? 'surfaces';
+      const legendTarget = styles[geometry];
+      const group = legend?.groupBy?.length ? appearanceGroup(record, legend.groupBy) : undefined;
+      if (group && legendTarget?.show && legendTarget.opacity > 0 &&
+          record.parts.some((part) => partHasAppearanceTarget(part, geometry))) {
+        const { label } = group;
+        const legendColor = legendTarget.color?.isColor ? '#' + legendTarget.color.getHexString() : legendTarget.color;
+        legendColors.set(JSON.stringify([label, legendColor]), [label, legendColor]);
+      }
+      if (highlights.has(key)) styles.surfaces.color = styles.curves.color = '#2563eb';
       const locked = isLocked(record, key);
-      for (const part of record.parts) addGeometry(part, color, objectStyle, record, locked);
+      for (const part of record.parts) addGeometry(part, styles, record, locked);
     });
     for (const box of anchors.values()) bounds.union(box);
     bounds.getCenter(boundsCentre);
@@ -454,25 +494,27 @@ export function createScene(upAxis = 'Z', { forExport = false } = {}) {
         }
       }
     }
-    if (colorAnalysis?.legend) {
-      const analysis = colorAnalysis;
-      const entries = Object.entries(analysis.categories ?? {});
-      if (analysis.range) entries.push([String(analysis.range[0]), analysis.from ?? '#d7dfd0'], [String(analysis.range[1]), analysis.to ?? '#b4513a']);
-      const compact = analysis.legend === 'compact';
+    if (legendColors.size || (!data.legend && colorAnalysis?.legend)) {
+      const analysis = colorAnalysis ?? {};
+      const entries = data.legend
+        ? [...legendColors.values()].sort(([a], [b]) => a.localeCompare(b))
+        : Object.entries(analysis.categories ?? {});
+      if (!data.legend && analysis.range) entries.push([String(analysis.range[0]), analysis.from ?? '#d7dfd0'], [String(analysis.range[1]), analysis.to ?? '#b4513a']);
+      const compact = data.legend ? data.legend.compact !== false : analysis.legend === 'compact';
       const size = compact ? Math.max(10, fontSize * 0.66) : fontSize;
       const x = fontSize;
       context.font = size + 'px Arial';
       let y = height - (entries.length + 1) * size * 1.4;
       if (!compact) {
         context.fillStyle = '#263a31';
-        context.fillText(analysis.attribute, x, y);
+        context.fillText(data.legend?.title ?? data.legend?.groupBy?.at(-1) ?? analysis.attribute, x, y);
       }
       for (const [label, color] of entries) {
         y += size * 1.35;
         context.fillStyle = color;
         context.fillRect(x, y - size * 0.38, size * 0.8, size * 0.76);
         context.fillStyle = '#263a31';
-        context.fillText(analysis.labels?.[label] ?? label, x + size + 3, y);
+        context.fillText((data.legend?.labels ?? analysis.labels)?.[label] ?? label, x + size + 3, y);
       }
     }
     if (pending) {

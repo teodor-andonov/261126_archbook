@@ -14,6 +14,22 @@ export function viewObjectLocks(view, resolveKey) {
   return (record, key) => byObject.get(key) ?? byModel.get(record.modelId) ?? (record.locked === true);
 }
 
+export function viewModelStatus(view, project, states) {
+  const ids = Array.isArray(view.models) ? view.models : (project?.models ?? []).map(({ descriptor }) => descriptor.id);
+  const missing = [], retained = [];
+  for (const id of ids) {
+    const state = states?.get(id);
+    if (state?.status === 'ready') continue;
+    if (state?.records.length) retained.push(id + ' (' + state.status + ')');
+    else missing.push(id);
+  }
+  return {
+    ids: new Set(ids),
+    message: [missing.length && 'Missing results: ' + missing.join(', '),
+      retained.length && 'Retained results: ' + retained.join(', ')].filter(Boolean).join(' · '),
+  };
+}
+
 export function viewStyle(view) {
   const style = view.style ?? {};
   switch (style.mode) {
@@ -34,7 +50,10 @@ export function viewStyle(view) {
 export function newView(id, name, models) {
   return {
     schemaVersion: 1, type: 'view', id, name, models, camera: structuredClone(defaultCamera),
-    style: { mode: 'material', background: '#f2f2f2', surface: '#b6b6b6', edge: '#444444', edges: true, opacity: 1 },
+    style: {
+      mode: 'material', background: '#f2f2f2', surface: '#b6b6b6', edge: '#444444',
+      edges: true, opacity: 1, curveColor: '#444444', curveOpacity: 1, curveThickness: 2,
+    },
     filters: [], annotations: [],
   };
 }
@@ -42,7 +61,7 @@ export function newView(id, name, models) {
 export function workingView(projectId) {
   const view = newView(projectId + ':working-view', 'Working View', 'all');
   Object.assign(view.style, {
-    backgroundOpacity: 0, mode: 'override', surface: '#808080', edge: '#000000', edgeOpacity: 1,
+    backgroundOpacity: 0, mode: 'override', surface: '#808080', edge: '#000000', edgeOpacity: 1, curveColor: '#000000',
   });
   return view;
 }
