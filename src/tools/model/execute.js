@@ -16,6 +16,7 @@ export function createEvaluator(importSource, exportRhino) {
       const engine = payload.engine === 'rhino' ? undefined : await modelEngine(payload.engine);
       const previous = accepted;
       let records;
+      let assignmentUpdate;
       let companions = payload.companions;
       if (engine) {
         const source = await importSource(payload.code);
@@ -35,6 +36,9 @@ export function createEvaluator(importSource, exportRhino) {
         }
         report({ phase: 'Computing geometry' });
         records = await source.build({ report: (phase, done, total) => report({ phase: String(phase), done, total }), cad: engine.cad, parameters: payload.parameters, assignments: payload.assignments, inputs, scope: payload.scope });
+        if (source.assign) assignmentUpdate = await source.assign({
+          records, assignments: payload.assignments, parameters: payload.parameters, scope: payload.scope,
+        });
       } else {
         if (payload.stepCompanion) companions = await readStepCompanion(payload.stepCompanion);
         records = await readRhino(payload.bytes, payload.units, payload.upAxis, companions);
@@ -56,7 +60,8 @@ export function createEvaluator(importSource, exportRhino) {
       if (!Array.isArray(records) || records.some((record) => typeof record.id !== 'string' || !record.id)) {
         throw new Error('A model must return an array of records with nonempty IDs.');
       }
-      if (new Set(records.map(({ id }) => id)).size !== records.length) throw new Error('Duplicate object IDs in model: ' + payload.id);
+      const ids = new Set(records.map(({ id }) => id));
+      if (ids.size !== records.length) throw new Error('Duplicate object IDs in model: ' + payload.id);
       const computeMs = performance.now() - start;
       const next = { records, engine, payload, companions };
       const preview = previewRecords(next, payload.tolerance, report);
@@ -66,7 +71,10 @@ export function createEvaluator(importSource, exportRhino) {
         else shape?.delete?.();
       }
       return {
-        ...preview, computeMs, missingAssignments: Object.keys(payload.assignments).filter((id) => !records.some((record) => record.id === id)),
+        ...preview, computeMs,
+        assignmentKeys: assignmentUpdate?.keys,
+        assignmentRecords: assignmentUpdate?.records,
+        missingAssignments: assignmentUpdate ? [] : Object.keys(payload.assignments).filter((id) => !ids.has(id)),
         diagnostics: records.flatMap(({ id, diagnostic }) => diagnostic ? [{ id, message: diagnostic }] : []),
       };
     }

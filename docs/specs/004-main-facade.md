@@ -10,6 +10,8 @@ The facade base surface defines the local frame from outside the area. Local X p
 
 Cell edge links use slots for bottom, right, top, and left, in that order. Horizontal edge cell links use below and above. Vertical edge cell links use left and right. Each slot contains a list of references, which may be empty at a boundary or contain multiple links along a segmented side.
 
+The Grid tags module copies assignments from the nearest U/V address of the same type and facade area. An object receives an empty `tags` list when no prior object of its type and area exists. The updated Rhino reference supplies layer names once to seed `source/assignments.json`. The `applyGridTags` boolean in `model.json` enables transfer and replacement of the file after a successful full build. Full-build tags are editable in the Inspector. Evaluation builds show transferred tags without changing the file and keep tag editing disabled.
+
 Use the six-bay evaluation scope for local iteration and visual review. It spans the full height of both façade areas. The selected scope and modelling tolerance live in the Main Facade `model.json`. Each grid junction reuses the nearest endpoint within tolerance, including across spatial bucket boundaries. A Rhino periodic seam can split a curved guide into multiple edges. Those pieces form one logical side when they share the same support.
 
 On 2026-12-01, the full build produced 4,054 four-point surfaces in about 80 s and reported eight dangling guides. The 13 seam cells previously published as outlines now produce surfaces. The six-bay build produced 90 cells.

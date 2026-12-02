@@ -1,9 +1,18 @@
-import { jsonLanguage } from '@codemirror/lang-json';
-import { button, el } from './dom.js';
+import { button, el, group } from './dom.js';
 
-export function jsonProperties(value, { selectReference, showKey } = {}) {
+export function jsonProperties(value, { selectReference, showKey, objectRecord, editableTags } = {}) {
   const isReference = (item) => item && typeof item.modelId === 'string' && typeof item.id === 'string' && Object.keys(item).length === 2;
+  const label = (key) => {
+    if (/^(id|u|v|uv)$/i.test(key)) return key.toUpperCase();
+    if (!/^[a-z][a-zA-Z-]*$/.test(key)) return key;
+    return (key[0].toUpperCase() + key.slice(1)).replace(/([a-z])([A-Z])/g, '$1 $2').replaceAll('-', ' ');
+  };
   function render(item, depth) {
+    if (typeof item === 'number') {
+      const numeric = el('span', 'property-number', String(Number(item.toPrecision(8))));
+      numeric.title = String(item);
+      return numeric;
+    }
     if (item == null || typeof item !== 'object') return document.createTextNode(String(item));
     if (Array.isArray(item)) {
       if (!item.length) return document.createTextNode('[]');
@@ -13,6 +22,7 @@ export function jsonProperties(value, { selectReference, showKey } = {}) {
         return numbers;
       }
       const list = el('ol', 'attribute-values');
+      if (item.every((part) => typeof part === 'string')) list.classList.add('scalar-values');
       list.start = 0;
       for (const part of item) {
         const row = el('li');
@@ -29,46 +39,34 @@ export function jsonProperties(value, { selectReference, showKey } = {}) {
       link.title = item.modelId + ' / ' + item.id;
       return link;
     }
-    const properties = el('dl', depth ? 'attribute-entries' : 'properties');
+    const properties = el('dl', 'properties');
     for (const [key, part] of entries) {
-      const section = part !== null && typeof part === 'object';
+      const section = part !== null && typeof part === 'object' && !isReference(part);
       const field = el('dd', section ? 'property-children' : '');
       field.append(render(part, depth + 1));
-      properties.append(el('dt', section ? 'property-section' : '', showKey?.(key) ?? key), field);
+      properties.append(el('dt', section ? 'property-section' : '', showKey?.(key) ?? label(key)), field);
     }
     return properties;
   }
-  return render(value, 0);
-}
+  if (!objectRecord) return group('Properties', render(value, 0));
+  const { attributes = {}, relationships = {}, ...details } = value;
+  const simple = {};
+  const complex = {};
+  for (const [key, part] of Object.entries(attributes)) {
+    if (key === 'tags' && editableTags) continue;
+    const nested = part && typeof part === 'object' && (!Array.isArray(part) || part.some((item) => item && typeof item === 'object'));
+    (nested ? complex : simple)[key] = part;
+  }
+  const body = el('div', 'object-properties');
+  if (Object.keys(simple).length) body.append(group('Properties', render(simple, 0)));
+  if (Object.keys(relationships).length) body.append(group('Relationships', render(relationships, 0)));
+  if (Object.keys(complex).length) body.append(disclosure('Detailed properties', complex));
+  body.append(disclosure('Record details', details));
+  return body;
 
-export function sidecarObjectLine(text, record) {
-  const sidecar = JSON.parse(text.replace(/^\uFEFF/, ''));
-  const matchesID = (item) => item && (item.id === record.id || (record.rhinoGuid && item.id === record.rhinoGuid));
-  const geometric = sidecar.objects?.find(({ record }) => matchesID(record))?.record;
-  const saved = geometric ?? sidecar.nonGeometricObjects?.find(matchesID);
-  if (!saved) return;
-  if (record.role !== 'input') {
-    const { parts, ...published } = record;
-    if (JSON.stringify(saved) !== JSON.stringify(published)) return;
-  }
-  // Generated sidecars have fixed indentation. Skip building a syntax tree
-  // for these files, which can hold tens of thousands of object records.
-  const lineAt = (offset) => text.slice(0, offset).split('\n').length;
-  const boundary = text.indexOf('\n  "nonGeometricObjects":');
-  const key = '\n' + ' '.repeat(geometric ? 8 : 6) + '"id": ' + JSON.stringify(saved.id);
-  const offset = text.indexOf(key, geometric ? 0 : Math.max(0, boundary));
-  if (offset >= 0 && (!geometric || boundary < 0 || offset < boundary) && /^[,\r\n]/.test(text[offset + key.length])) {
-    return lineAt(offset + 1);
-  }
-  const root = jsonLanguage.parser.parse(text).topNode.getChild('Object');
-  const read = (node) => node && JSON.parse(text.slice(node.from, node.to));
-  const property = (object, key) => object?.getChildren('Property').find((entry) =>
-    read(entry.getChild('PropertyName')) === key);
-  const objects = (section) => property(root, section)?.getChild('Array')?.getChildren('Object') ?? [];
-  const records = objects('objects').map((item) => property(item, 'record')?.getChild('Object'));
-  records.push(...objects('nonGeometricObjects'));
-  for (const item of records) {
-    const id = property(item, 'id')?.getChild('String');
-    if (read(id) === saved.id) return lineAt(id.from);
+  function disclosure(title, data) {
+    const box = el('details', 'group property-disclosure');
+    box.append(el('summary', '', title), render(data, 0));
+    return box;
   }
 }

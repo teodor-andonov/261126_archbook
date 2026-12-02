@@ -3,11 +3,11 @@
   "id": "canopy",
   "name": "Canopy study",
   "engine": "smlib",
-  "entry": "main.js",
+  "entry": "source/main.js",
   "parameters": {"depth":24},
   "buildScope": null,
   "previewTolerance": 0.5,
-  "assignments": "assignments.json",
+  "assignments": "source/assignments.json",
   "inputs": {
     "reference": "reference"
   },

@@ -43,11 +43,11 @@ test('a combined STEP companion resolves exact faces and curves using Rhino obje
 
 test('trimmed reference survives exact STEP and 3DM conversion through both engines', async () => {
   const rhino = await rhinoModule();
-  const reference = rhino.File3dm.fromByteArray(await readFile(new URL('canopy.3dm', sourceFolder)));
+  const reference = rhino.File3dm.fromByteArray(await readFile(new URL('source/canopy.3dm', sourceFolder)));
   const original = [...reference.objects][0].geometry;
   const originalFace = original.faces.get(0);
   try {
-    const step = await readFile(new URL('canopy.step', sourceFolder), 'utf8');
+    const step = await readFile(new URL('output/canopy.step', sourceFolder), 'utf8');
     for (const name of ['smlib', 'replicad']) {
       const engine = await modelEngine(name);
       const body = await engine.importStep(step);
@@ -63,9 +63,10 @@ test('trimmed reference survives exact STEP and 3DM conversion through both engi
           assert.equal(brep.faces.count, 1);
           assert.equal(brep.loops.count, 2);
           assert.equal(brep.loops.get(1).loopType, rhino.BrepLoopType.Inner);
-          assert.equal(object.attributes.getUserString('opening'), 'true');
-          assert.equal(object.attributes.getUserString('archbook.modelId'), name);
-          assert.deepEqual(JSON.parse(object.attributes.getUserString('archbook.record')), record);
+          assert.equal(object.attributes.getUserString('attributes__opening'), 'true');
+          assert.equal(object.attributes.getUserString('modelId'), name);
+          assert.equal(object.attributes.getUserString('id'), record.id);
+          assert.equal(object.attributes.getUserString('attributes__classification'), 'reference');
           const face = brep.faces.get(0);
           assert.equal(face.orientationIsReversed, originalFace.orientationIsReversed);
           const [u, v] = [face.domain(0), face.domain(1)];
@@ -91,7 +92,7 @@ test('splitting the curved canopy across its opening preserves the trimmed bound
   const own = (shape) => (owned.push(shape), shape);
   const ownAll = (shapes) => (owned.push(...shapes), shapes);
   try {
-    const base = own(cad.fromStep(await readFile(new URL('canopy.step', sourceFolder), 'utf8')));
+    const base = own(cad.fromStep(await readFile(new URL('output/canopy.step', sourceFolder), 'utf8')));
     const [face] = ownAll(base.faces());
     const trims = ownAll(face.edges());
     const guide = own(cad.Line([100, -10, -10], [100, 160, -10]));
@@ -145,7 +146,7 @@ test('mixed facade geometry rebuilds, transfers, and exports as a STEP pair and 
       ...(id === 'detail' && { inputs: { grid: 'grid' }, inputGeometry: { grid: ['edge'] } }),
     });
   }
-  const referenceStep = await readFile(new URL('canopy.step', sourceFolder), 'utf8');
+  const referenceStep = await readFile(new URL('output/canopy.step', sourceFolder), 'utf8');
   const arc = (cad) => cad.CenterArc([0, 0, 0], 10, 0, 130).trim(0.2, 0.9).reversed();
   const modules = {
     grid: {
@@ -183,10 +184,10 @@ test('mixed facade geometry rebuilds, transfers, and exports as a STEP pair and 
   assert(edgePreview.lines.length > 6);
 
   const stepOutput = await runtime.exportModel('grid', 'step');
-  assert.deepEqual(stepOutput.artifacts, ['models/grid/grid.step', 'models/grid/grid.objects.json']);
-  assert.deepEqual((await files.list('models/grid')).map(({ name }) => name).filter((name) => /^grid\./.test(name)).sort(), ['grid.objects.json', 'grid.step']);
+  assert.deepEqual(stepOutput.artifacts, ['models/grid/output/grid.step', 'models/grid/output/grid.objects.json']);
+  assert.deepEqual((await files.list('models/grid/output')).map(({ name }) => name).filter((name) => /^grid\./.test(name)).sort(), ['grid.objects.json', 'grid.step']);
   const step = await files.readText(stepOutput.path);
-  const sidecar = JSON.parse(await files.readText('models/grid/grid.objects.json'));
+  const sidecar = JSON.parse(await files.readText('models/grid/output/grid.objects.json'));
   assert.equal(sidecar.schemaVersion, 2);
   assert.equal(sidecar.geometry, 'grid.step');
   assert.equal(sidecar.geometrySha256, createHash('sha256').update(step).digest('hex'));
@@ -203,20 +204,20 @@ test('mixed facade geometry rebuilds, transfers, and exports as a STEP pair and 
 
   const rhino = await rhinoModule();
   const rhinoOutput = await runtime.exportModel('grid', '3dm');
-  assert.deepEqual(rhinoOutput.artifacts, ['models/grid/grid.3dm']);
+  assert.deepEqual(rhinoOutput.artifacts, ['models/grid/output/grid.3dm']);
   const document = rhino.File3dm.fromByteArray(await files.readBytes(rhinoOutput.path));
   t.after(() => document.delete());
   assert.equal(document.archiveVersion, 80);
   const objects = [...document.objects];
-  assert.deepEqual(objects.map(({ attributes }) => attributes.getUserString('archbook.objectId')), ['cell', 'edge', 'wire']);
+  assert.deepEqual(objects.map(({ attributes }) => attributes.getUserString('id')), ['cell', 'edge', 'wire']);
   assert(objects.every(({ geometry }) => geometry.isValid));
   assert(objects[0].geometry instanceof rhino.Brep);
   assert.equal(objects[0].geometry.loops.count, 2);
   const { geometry, attributes } = objects[1];
   assert(geometry instanceof rhino.Curve);
   assert.equal(attributes.name, 'Curved boundary');
-  assert.equal(attributes.getUserString('priority'), '2');
-  assert.equal(JSON.parse(attributes.getUserString('archbook.record')).id, 'edge');
+  assert.equal(attributes.getUserString('attributes__priority'), '2');
+  assert.equal(attributes.getUserString('modelId'), 'grid');
   const toRhinoPoint = ({ x, y, z }) => ({ X: x, Y: -z, Z: y });
   assert(distance(geometry.pointAtStart, toRhinoPoint(originalEdge.start)) < 1e-7);
   assert(distance(geometry.pointAtEnd, toRhinoPoint(originalEdge.end)) < 1e-7);

@@ -1,4 +1,4 @@
-import { byId, resourceName, sourcePath } from '../project/project.js';
+import { byId, resourceName, saveDraft, sourcePath } from '../project/project.js';
 import { joinPath, listTree, parentPath, readJSON, writeJSON } from '../project/files.js';
 
 const digest = async (value) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', value))).join('.');
@@ -7,7 +7,7 @@ export function modelExportBase(model, format) {
   const { descriptor } = model;
   const authored = new Set([descriptor.file, descriptor.stepCompanion?.step, descriptor.stepCompanion?.objects,
     ...Object.values(descriptor.companions ?? {})].filter(Boolean).map((path) => sourcePath(model, path).toLowerCase()));
-  const preferred = sourcePath(model, resourceName(model));
+  const preferred = sourcePath(model, 'output/' + resourceName(model));
   const conflicts = (base) => authored.has((base + '.' + format).toLowerCase()) ||
     (format === 'step' && authored.has((base + '.objects.json').toLowerCase()));
   let base = preferred;
@@ -44,9 +44,16 @@ async function modelSource(project, model) {
   const settings = JSON.parse(snapshotText(model.path));
   const { buildScope, previewTolerance, ...geometrySettings } = settings;
   const projectSettings = [project.project.units, project.project.upAxis];
+  const revisions = (entries) => ({
+    revision: JSON.stringify([...projectSettings, entries]),
+    geometryRevision: JSON.stringify([...projectSettings, geometrySettings, entries.filter(([path]) => path !== model.path)]),
+  });
   return {
-    revision: JSON.stringify([...projectSettings, revision]),
-    geometryRevision: JSON.stringify([...projectSettings, geometrySettings, revision.filter(([path]) => path !== model.path)]),
+    ...revisions(revision),
+    async afterWrite(path, text) {
+      const hash = await digest(new TextEncoder().encode(text));
+      return revisions(revision.map((entry) => entry[0] === path ? [path, hash] : entry));
+    },
     parameters: typeof settings.parameters === 'string' ? json(settings.parameters) : settings.parameters ?? {},
     scope: buildScope ?? null,
     tolerance: previewTolerance ?? 0.5,
@@ -131,6 +138,7 @@ export function createRuntime(initialProject, createWorker, compile, notify = ()
     const d = model.descriptor;
     if (d.engine !== 'rhino' && project.project.units && project.project.units !== 'mm') throw new Error('Computational models in this build use millimetres.');
     const s = state(id);
+    if (s.publishing) throw new Error('The model is publishing assignments.');
     const ticket = ++s.ticket;
     s.pending?.close();
     s.pending = undefined;
@@ -193,15 +201,32 @@ export function createRuntime(initialProject, createWorker, compile, notify = ()
       for (const [name, target] of Object.entries(d.inputs ?? {})) {
         if (versions[name] !== state(target).version || !await fresh(target, new Set(), true)) throw new Error('Input changed during the build.');
       }
-      if (s.ticket !== ticket) throw new Error('Build was cancelled or superseded.');
+      checkTicket();
+      const { assignmentRecords, ...published } = result;
+      let revision = source;
+      if (assignmentRecords !== undefined && scope === null) {
+        if (!d.assignments) throw new Error('Declare the model assignments file in model.json.');
+        if (JSON.stringify(assignmentRecords) !== JSON.stringify(source.assignments)) {
+          const path = sourcePath(model, d.assignments);
+          s.publishing = true;
+          try {
+            report({ phase: 'Saving assignments' });
+            const text = JSON.stringify(assignmentRecords, null, 2) + '\n';
+            revision = await source.afterWrite(path, text);
+            await saveDraft(project.files, path, source.readText(d.assignments), text);
+          } finally {
+            s.publishing = false;
+          }
+        }
+      }
       if (worker) {
         s.worker?.close();
         s.worker = worker;
         s.pending = undefined;
         s.version++;
       }
-      announce(id, { ...result, scope, computeMs: result.computeMs ?? 0, error: undefined, status: 'ready',
-        revision: source.revision, geometryRevision: source.geometryRevision, inputs: versions });
+      announce(id, { ...published, scope, computeMs: result.computeMs ?? 0, error: undefined, status: 'ready',
+        revision: revision.revision, geometryRevision: revision.geometryRevision, inputs: versions });
       return s;
     } catch (error) {
       worker?.close();
@@ -215,6 +240,7 @@ export function createRuntime(initialProject, createWorker, compile, notify = ()
 
   function cancel(id) {
     const s = state(id);
+    if (s.publishing) return;
     const dependency = s.dependency;
     s.dependency = undefined;
     s.ticket++;
@@ -251,6 +277,7 @@ export function createRuntime(initialProject, createWorker, compile, notify = ()
       const model = byId(project, 'model', id);
       const base = modelExportBase(model, format);
       const path = base + '.' + format;
+      await project.files.mkdir(parentPath(path));
       const artifacts = [path];
       let sidecar;
       if (format === 'step') {

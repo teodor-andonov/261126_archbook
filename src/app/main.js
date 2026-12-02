@@ -6,7 +6,6 @@ import { createCommands, createContext } from '../core/commands.js';
 import { byId, createProject, initializeWorkingView, newModel, openProject, resourceName, resourcePath, saveDraft, sourcePath, transferProjectEntry } from '../tools/project/project.js';
 import { readJSON, writeJSON } from '../tools/project/files.js';
 import { requestQueue } from '../tools/project/request-queue.js';
-import { modelExportBase } from '../tools/model/runtime.js';
 import { createDraftSaves } from './draft-saves.js';
 import { defaultView } from '../tools/project/views.js';
 import { commandIcon } from './command-icons.js';
@@ -22,7 +21,6 @@ import { projectSkillFiles, updateProjectSkill } from './project-skill.js';
 import { annotationKey, objectKey, objectKeys } from './scene.js';
 import { pageDraft, pageElement, resourceDraft } from './page-drafts.js';
 import { selectedObjects, selectedPage } from './selection.js';
-import { sidecarObjectLine } from './inspector-json.js';
 
 const skillFiles = projectSkillFiles();
 const demoBase = './demos/canopy-study/';
@@ -352,6 +350,12 @@ function attach(project) {
     if (values.progress) { buildProgress(id, values.progress); return; }
     if (values.status === 'building') log('Building ' + id);
     if (values.status === 'ready') {
+      const model = state.project.models.find(({ descriptor }) => descriptor.id === id);
+      if (values.scope === null && values.assignmentKeys && model?.descriptor.assignments) {
+        const path = sourcePath(model, model.descriptor.assignments);
+        const entry = app.assignments.get(path);
+        if (entry && !saves.has(entry)) app.assignments.delete(path);
+      }
       const timings = [values.computeMs && ('compute ' + Math.round(values.computeMs) + ' ms'), 'preview ' + Math.round(values.tessellationMs) + ' ms'].filter(Boolean);
       log(id + ' · ' + values.records.length + ' objects · ' + timings.join(' · '));
       if (values.missingAssignments?.length) log('Unresolved assignments: ' + values.missingAssignments.join(', '), 'warning');
@@ -740,6 +744,11 @@ add('object.assign', 'Edit object assignments', async (modelId, ids, field, valu
   if (!modelId || !ids?.length) return;
   const project = state.project;
   const model = byId(project, 'model', modelId);
+  const build = state.runtime.states.get(modelId);
+  const assignmentKeys = build?.assignmentKeys;
+  const keys = assignmentKeys ? ids.map((id) => assignmentKeys[id]) : ids;
+  if (build?.scope != null || build?.status === 'building' || keys.some((key) => !key)) return;
+  if (!model.descriptor.assignments || !model.descriptor.editable?.some(({ id }) => id === field)) return;
   const path = sourcePath(model, model.descriptor.assignments);
   if (!app.assignments.has(path)) {
     if (!app.assignmentLoads.has(path)) app.assignmentLoads.set(path, project.files.readText(path));
@@ -750,8 +759,9 @@ add('object.assign', 'Edit object assignments', async (modelId, ids, field, valu
     if (project.files !== state.project?.files) return;
     if (!app.assignments.has(path)) app.assignments.set(path, { path, savedText, draft: parseJSON(savedText) });
   }
+  if (build?.scope != null || build?.status === 'building' || build?.assignmentKeys !== assignmentKeys) return;
   const assignment = app.assignments.get(path);
-  for (const id of ids) {
+  for (const id of keys) {
     const entry = assignment.draft[id] ??= {};
     if (value === undefined) delete entry[field]; else entry[field] = value;
     if (!Object.keys(entry).length) delete assignment.draft[id];
@@ -764,7 +774,7 @@ add('object.reloadAssignments', 'Reload object assignments', async () => {
   render();
 }, () => app.assignments.size > 0);
 
-async function editorOpen(path, line, source) {
+async function editorOpen(path, line) {
   if (!path) path = (await ask('Open source file', [['File', select(state.project.tree.filter(({ kind }) => kind === 'file').map(({ path }) => path))]], 'Open'))?.[0];
   if (!path) return;
   if (/\.(3dm|png|jpe?g|pdf|wasm|zip)$/i.test(path)) throw new Error('Choose a text source file.');
@@ -772,7 +782,7 @@ async function editorOpen(path, line, source) {
     let entry = app.textDrafts.get(path);
     if (!entry) {
       const project = state.project;
-      const savedText = source ?? await project.files.readText(path);
+      const savedText = await project.files.readText(path);
       if (project.files !== state.project?.files) return;
       entry = { path, savedText, draft: savedText };
       app.textDrafts.set(path, entry);
@@ -783,26 +793,6 @@ async function editorOpen(path, line, source) {
   openPanel('editor');
 }
 add('editor.open', 'Open source file', editorOpen, ready);
-add('editor.openObject', 'Open object JSON in Text Editor', async (record = app.records().find((item) =>
-  objectKey(item) === objectKey(selectedObjects(state)[0] ?? {}))) => {
-  if (!record) return;
-  const project = state.project;
-  const model = byId(project, 'model', record.modelId);
-  const companion = record.role === 'input' && model.descriptor.stepCompanion?.objects;
-  const path = companion ? sourcePath(model, companion) : modelExportBase(model, 'step') + '.objects.json';
-  let text;
-  try { text = await project.files.readText(path); }
-  catch { throw new Error('No object JSON file at ' + path + '. Export the model as STEP first.'); }
-  if (project.files !== state.project?.files) return;
-  const entry = app.textDrafts.get(path);
-  if (entry && entry.draft !== entry.savedText) text = entry.draft;
-  else if (entry && entry.savedText !== text) {
-    entry.savedText = entry.draft = text;
-  }
-  const line = sidecarObjectLine(text, record);
-  if (!line) throw new Error('The current record for ' + record.id + ' is missing from ' + path + '. Export the current model as STEP.');
-  await editorOpen(path, line, text);
-}, () => ready() && selectedObjects(state).length === 1);
 add('editor.reload', 'Reload active source file', async () => {
   const file = app.editor.file;
   if (!await confirmDrafts('reloading ' + file.path, (entry) => entry === file)) return;

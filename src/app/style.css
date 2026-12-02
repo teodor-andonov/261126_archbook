@@ -46,18 +46,21 @@ button.primary:hover:not(:disabled) { background: var(--surface-hover); }
 .muted { color: var(--muted); font-size: 11px; }
 .error { color: var(--fg); font-weight: 700; }
 .warning { color: var(--fg); font-weight: 600; }
-.properties { display: grid; grid-template-columns: minmax(68px, 1fr) 1.7fr; gap: 4px 8px; margin: 7px 0; }
-.properties dt { color: var(--muted); }
-.properties dd { margin: 0; overflow-wrap: anywhere; }
-.attribute-values { margin: 0; padding-left: 2ch; }
-.attribute-values li { margin: 0 0 2px; }
-.attribute-entries { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 3px 8px; margin: 0; }
-.attribute-entries dt { overflow-wrap: anywhere; }
-.properties .property-section { grid-column: 1 / -1; padding-top: 3px; font-weight: 600; }
-.properties .property-children { grid-column: 1 / -1; padding-left: 9px; border-left: 1px solid var(--line); }
+.properties { display: grid; grid-template-columns: minmax(68px, 32%) minmax(0, 1fr); gap: 4px 10px; margin: 4px 0 0; }
+.properties dt { color: var(--muted); overflow-wrap: anywhere; }
+.properties dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.attribute-values { display: grid; gap: 3px; margin: 0; padding-left: 2.4ch; }
+.attribute-values li::marker { color: var(--muted); font-variant-numeric: tabular-nums; }
+.scalar-values { list-style: none; padding-left: 0; }
+.properties .property-section { grid-column: 1 / -1; margin-top: 3px; font-size: 11px; }
+.properties .property-children { grid-column: 1 / -1; padding-left: 8px; border-left: 1px solid var(--line); }
+.properties .property-children:has(> .scalar-values) { grid-column: 2; padding-left: 0; border-left: 0; }
+.properties .property-section:has(+ .property-children > .scalar-values) { grid-column: 1; margin-top: 0; font-size: inherit; }
+.property-disclosure summary { cursor: pointer; font-weight: 600; }
+.property-number { font-variant-numeric: tabular-nums; }
+.assignment-list { width: 100%; resize: vertical; }
 .reference-link { max-width: 100%; white-space: normal; text-align: left; overflow-wrap: anywhere; }
 .inspector-json { margin: 0; padding: 9px; white-space: pre-wrap; overflow-wrap: anywhere; font: 11px/1.4 Consolas, monospace; }
-.toolbar .wrap-button[aria-pressed="true"] { background: var(--selected); }
 .viewer-frame { flex: 1; min-height: 0; position: relative; overflow: hidden; }
 .save-status { overflow-wrap: anywhere; font-size: 11px; }
 .viewer-frame canvas { display: block; position: absolute; inset: 0; width: 100%; height: 100%; }

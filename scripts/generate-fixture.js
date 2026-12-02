@@ -24,15 +24,15 @@ const attributes = new rhino.ObjectAttributes();
 attributes.name = 'Canopy setting-out line';
 attributes.setUserString('role', 'grid');
 document.objects.addLine(rhino.Point3d.create(0, 75, 0), rhino.Point3d.create(200, 75, 0), attributes);
-await files.write('models/reference/canopy.3dm', document.toByteArray());
-await files.write('models/reference/canopy.step', step);
+await files.write('models/reference/source/canopy.3dm', document.toByteArray());
+await files.write('models/reference/output/canopy.step', step);
 await writeJSON(files, 'models/reference/model.json', {
   schemaVersion: 1, id: 'reference', name: 'Canopy reference', engine: 'rhino',
-  file: 'canopy.3dm', companions: { [guid]: 'canopy.step' },
+  file: 'source/canopy.3dm', companions: { [guid]: 'output/canopy.step' },
 });
 await writeJSON(files, 'models/canopy/model.json', {
   schemaVersion: 1, id: 'canopy', name: 'Canopy study', engine: 'smlib',
-  entry: 'main.js', parameters: 'parameters.json', assignments: 'assignments.json',
+  entry: 'source/main.js', parameters: 'parameters.json', assignments: 'source/assignments.json',
   inputs: { reference: 'reference' }, inputGeometry: { reference: [guid] },
   controls: [{ id: 'depth', label: 'Support depth', type: 'number', min: 10, max: 80, units: 'mm' }],
   scopes: [{ id: 'supports', label: 'Supports only' }],

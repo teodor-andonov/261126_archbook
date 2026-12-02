@@ -1,9 +1,9 @@
 import { Compartment } from '@codemirror/state';
 import { resourceName } from '../tools/project/project.js';
 import {
-  Box, ChevronDown, ChevronRight, CircleStop, Copy, Download,
+  Box, Braces, ChevronDown, ChevronRight, CircleStop, Copy, Download,
   Eye, EyeOff, File, FileCode, FileText, Focus, Folder, FolderOpen, FolderPlus,
-  Layers3, Move, Play, RefreshCw, RotateCcw, Scan, SquarePlus, Trash2, X,
+  Layers3, Move, Play, RefreshCw, RotateCcw, Scan, SquarePlus, Trash2, WrapText, X,
 } from 'lucide';
 import { basicSetup, EditorView } from 'codemirror';
 import { javascript } from '@codemirror/lang-javascript';
@@ -249,25 +249,22 @@ function inspector(root, app) {
   const properties = el('div');
   const raw = el('pre', 'inspector-json');
   let jsonMode = false;
-  let openFile;
   let previousJSON;
-  const toggle = button('JSON', () => { jsonMode = !jsonMode; update(); });
-  const open = iconButton(FileCode, 'Open in Text Editor', () => openFile?.());
+  const toggle = iconButton(Braces, 'JSON view', () => { jsonMode = !jsonMode; update(); });
 
-  function showRecord(value, openSource, options) {
-    openFile = openSource;
-    open.disabled = !openFile;
+  function showRecord(value, options) {
     toggle.disabled = value === undefined;
     const showingJSON = jsonMode && !toggle.disabled;
-    toggle.textContent = showingJSON ? 'GUI' : 'JSON';
+    toggle.setAttribute('aria-pressed', showingJSON);
     panel.hidden = showingJSON;
     properties.hidden = showingJSON || toggle.disabled;
     raw.hidden = !showingJSON;
     const serialized = JSON.stringify(value, null, 2);
-    if (previousJSON?.value === serialized && previousJSON?.mode === showingJSON) return;
-    previousJSON = { value: serialized, mode: showingJSON };
+    const inlineTags = options?.editableTags ?? false;
+    if (previousJSON?.value === serialized && previousJSON?.mode === showingJSON && previousJSON?.inlineTags === inlineTags) return;
+    previousJSON = { value: serialized, mode: showingJSON, inlineTags };
     if (showingJSON) raw.textContent = serialized;
-    else properties.replaceChildren(...(toggle.disabled ? [] : [group('', jsonProperties(JSON.parse(serialized), options))]));
+    else properties.replaceChildren(...(toggle.disabled ? [] : [jsonProperties(value, options)]));
   }
   const save = panelSave(app, () => {
     const { state } = app;
@@ -280,9 +277,11 @@ function inspector(root, app) {
     const modelId = selection[0]?.modelId;
     if (!modelId || selection.some((ref) => ref.modelId !== modelId)) return;
     const model = state.project.models.find(({ descriptor }) => descriptor.id === modelId);
+    const build = state.runtime.states.get(modelId);
+    if (build?.scope != null || build?.status === 'building') return;
     if (model?.descriptor.assignments) return app.assignments.get(sourcePath(model, model.descriptor.assignments));
   });
-  root.append(toolbar(save.button, toggle, open, save.status), panel, properties, raw);
+  root.append(toolbar(save.button, toggle, save.status), panel, properties, raw);
   const inspectPage = pageProperties(panel, app);
   const inspectView = viewProperties(panel, app);
   let inspectedObjects;
@@ -295,17 +294,17 @@ function inspector(root, app) {
     if (viewId && state.project && state.project.resources.view.some(({ descriptor }) => descriptor.id === viewId)) {
       inspectedObjects = undefined;
       const key = state.selection?.annotationId;
-      const { draft, path } = resourceDraft(app, 'view', viewId);
+      const { draft } = resourceDraft(app, 'view', viewId);
       const annotation = draft.annotations?.find((value, index) => annotationKey(value, index) === key);
-      showRecord(annotation ?? draft, () => run('editor.open', path), { selectReference: (ref) => run('selection.set', ref) });
+      showRecord(annotation ?? draft, { selectReference: (ref) => run('selection.set', ref) });
       inspectView(viewId, key);
       return;
     }
     if (pageId && state.project) {
       inspectedObjects = undefined;
-      const { draft, path } = resourceDraft(app, 'page', pageId);
+      const { draft } = resourceDraft(app, 'page', pageId);
       const item = draft.elements.find(({ id }) => id === state.selection.elementId);
-      showRecord(item ?? draft, () => run('editor.open', path));
+      showRecord(item ?? draft);
       inspectPage(pageId, state.selection.elementId);
       return;
     }
@@ -316,8 +315,7 @@ function inspector(root, app) {
       if (item) {
         const model = state.project.models.find((resource) => resource.path === path);
         const value = path === 'project.json' ? state.project.project : app.parameterDrafts.get(path)?.draft ?? model?.descriptor;
-        showRecord(value,
-          item.kind === 'file' && /\.(json|m?js|md|txt|csv|step|stp)$/i.test(path) ? () => run('editor.open', path) : undefined);
+        showRecord(value);
         panel.replaceChildren(group(item.name, el('p', 'muted', path), el('p', '', item.kind === 'file' ? 'File' : 'Folder')));
         return;
       }
@@ -333,11 +331,20 @@ function inspector(root, app) {
       return;
     }
     const record = chosen.length === 1 ? chosen[0] : undefined;
+    const build = state.runtime.states.get(chosen[0].modelId);
+    const editableResult = build?.status !== 'building' && build?.scope == null;
     if (record) {
       const { parts, ...published } = record;
-      const source = byId(state.project, 'model', record.modelId);
-      const hasSidecar = source.descriptor.engine !== 'rhino' || source.descriptor.stepCompanion?.objects;
-      showRecord(published, hasSidecar ? () => run('editor.openObject', record) : undefined, {
+      const model = byId(state.project, 'model', record.modelId);
+      const { assignments } = model.descriptor;
+      const address = build?.assignmentKeys?.[record.id];
+      if (editableResult && address && assignments) {
+        const edits = app.assignments.get(sourcePath(model, assignments))?.draft[address];
+        if (edits) published.attributes = { ...published.attributes, ...edits };
+      }
+      showRecord(published, {
+        objectRecord: true,
+        editableTags: Boolean(editableResult && address && assignments),
         selectReference: (ref) => run('selection.set', linked.get(resolveKey(ref)) ?? ref),
         showKey: (key) => all.find((item) => item.rhinoGuid === key)?.id,
       });
@@ -346,20 +353,22 @@ function inspector(root, app) {
         chosen.every((item) => JSON.stringify(item.attributes[key]) === JSON.stringify(value)));
       showRecord({ attributes: Object.fromEntries(common) });
     }
-    if (inspectedObjects?.selection === state.selection && chosen.length === inspectedObjects.records.length &&
+    if (inspectedObjects?.selection === state.selection && inspectedObjects.editableResult === editableResult &&
+        chosen.length === inspectedObjects.records.length &&
         chosen.every((record, index) => record === inspectedObjects.records[index])) {
       for (const sync of syncAssignments) sync();
       return;
     }
-    inspectedObjects = { selection: state.selection, records: chosen };
+    inspectedObjects = { selection: state.selection, records: chosen, editableResult };
     syncAssignments = [];
-    panel.replaceChildren(group(record ? record.id : chosen.length + ' objects selected'));
+    panel.replaceChildren(group(record ? record.name ?? record.id : chosen.length + ' objects selected',
+      ...(record ? [el('p', 'muted', [record.type, record.layer].filter(Boolean).join(' · '))] : [])));
     if (record) {
       if (record.stepSource) {
         const { file, entity, line } = record.stepSource;
         const model = byId(state.project, 'model', record.modelId);
         panel.append(group('STEP source', button(file + ' · ' + entity + ' · line ' + line,
-          () => run('editor.open', sourcePath(model, file), line))));
+          () => run('editor.open', sourcePath(model, model.descriptor.stepCompanion?.step ?? file), line))));
       }
       if (record.provenance?.file) panel.append(group('Source', button(record.provenance.file, () => {
         const model = byId(state.project, 'model', record.modelId);
@@ -369,11 +378,32 @@ function inspector(root, app) {
     if (!chosen.every((record) => record.modelId === chosen[0].modelId)) return;
     const { descriptor } = byId(state.project, 'model', chosen[0].modelId);
     if (!descriptor.assignments || !descriptor.editable?.length) return;
-    const assignments = group('Manual assignments');
+    if (!editableResult || (build?.assignmentKeys && chosen.some(({ id }) => !Object.hasOwn(build.assignmentKeys, id)))) return;
+    const tagsOnly = descriptor.editable.length === 1 && descriptor.editable[0].id === 'tags';
+    const assignments = group(tagsOnly ? '' : 'Manual assignments');
     const path = sourcePath(byId(state.project, 'model', descriptor.id), descriptor.assignments);
     const ids = chosen.map(({ id }) => id);
+    const keys = ids.map((id) => build?.assignmentKeys?.[id] ?? id);
     for (const editable of descriptor.editable) {
-      const initial = () => app.assignments.get(path)?.draft[ids[0]]?.[editable.id] ?? chosen[0].attributes[editable.id];
+      const initial = (index = 0) => app.assignments.get(path)?.draft[keys[index]]?.[editable.id] ?? chosen[index].attributes[editable.id];
+      if (editable.type === 'string-list') {
+        const control = el('textarea', 'assignment-list');
+        control.rows = 3;
+        control.spellcheck = false;
+        const print = () => {
+          const values = chosen.map((_, index) => (initial(index) ?? []).join('\n'));
+          control.placeholder = values.every((value) => value === values[0]) ? 'One tag per line' : 'Mixed values · one tag per line';
+          control.value = values.every((value) => value === values[0]) ? values[0] : '';
+        };
+        print();
+        syncAssignments.push(() => { if (document.activeElement !== control) print(); });
+        control.oninput = () => {
+          const tags = [...new Set(control.value.split('\n').map((line) => line.trim()).filter(Boolean))];
+          run('object.assign', descriptor.id, ids, editable.id, tags);
+        };
+        assignments.append(field(editable.label ?? editable.id, control));
+        continue;
+      }
       const control = editable.type === 'enum' ? select(editable.options, initial())
         : input(initial() ?? '', editable.type === 'number' ? 'number' : 'text');
       syncAssignments.push(() => { if (document.activeElement !== control) control.value = initial() ?? ''; });
@@ -538,7 +568,7 @@ function editor(panel, app) {
   const wrapKey = 'archbook:editor-wrap';
   let wrapped = false;
   try { wrapped = localStorage.getItem(wrapKey) === 'true'; } catch {}
-  const wrap = button('Word Wrap', () => app.run('editor.wrap'), 'wrap-button');
+  const wrap = iconButton(WrapText, 'Word Wrap', () => app.run('editor.wrap'));
   const wrapExtension = () => wrapped ? EditorView.lineWrapping : [];
   local.toggleWrap = () => {
     wrapped = !wrapped;

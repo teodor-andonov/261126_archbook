@@ -146,7 +146,11 @@ try {
   assert.equal(defaultViewId, working.id);
   assert.equal(working.models, 'all');
   const editor = page.locator('[data-panel=editor]');
-  const file = page.locator('[data-panel=project] [title="models/canopy/main.js"]');
+  const projectExplorer = page.locator('[data-panel=project]');
+  await projectExplorer.locator('[title="models"][aria-expanded="false"]').click();
+  await projectExplorer.getByRole('button', { name: 'Expand canopy', exact: true }).click();
+  await projectExplorer.locator('[title="models/canopy/source"][aria-expanded="false"]').click();
+  const file = projectExplorer.locator('[title="models/canopy/source/main.js"]');
   await file.click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Move or rename' }).waitFor();
   assert.equal(await page.locator('[data-panel=project] .toolbar').count(), 1);
@@ -155,7 +159,7 @@ try {
   await editor.locator('.cm-content').waitFor();
   await verifyToolbar('editor', true);
   assert.match(await editor.locator('.cm-content').textContent(), /export function build/);
-  const sourcePath = 'models/canopy/main.js';
+  const sourcePath = 'models/canopy/source/main.js';
   await editor.locator('.cm-content').press('Control+End');
   await page.keyboard.insertText('\n// explicit save review\n');
   await editor.getByText(/Unsaved/).waitFor();
@@ -504,7 +508,7 @@ try {
     const bytes = new Uint8Array(await page.evaluate(async (name) => {
       const root = await navigator.storage.getDirectory();
       const stem = name.split('.')[0];
-      const path = stem === 'overview' ? ['media', 'views', stem] : stem === 'study' ? ['media', 'pages', stem] : ['models', stem];
+      const path = stem === 'overview' ? ['media', 'views', stem] : stem === 'study' ? ['media', 'pages', stem] : ['models', stem, 'output'];
       let folder = root;
       for (const directory of path) folder = await folder.getDirectoryHandle(directory);
       const file = await (await folder.getFileHandle(name)).getFile();
@@ -516,10 +520,10 @@ try {
       assert(document);
       for (const object of document.objects) {
         assert(object.geometry.isValid);
-        assert(object.attributes.getUserString('archbook.objectId'));
+        assert(object.attributes.getUserString('id'));
       }
       if (file === 'canopy.3dm') {
-        const object = [...document.objects].find((item) => item.attributes.getUserString('archbook.objectId') === 'canopy');
+        const object = [...document.objects].find((item) => item.attributes.getUserString('id') === 'canopy');
         assert.equal(object.geometry.loops.count, 2);
         assert.equal(object.geometry.faces.count, 1);
       }
@@ -563,10 +567,10 @@ try {
   assert.equal(agent.status, 'succeeded', JSON.stringify(agent));
   assert.equal(agent.results[1].count, 4);
   assert.equal(agent.results[2].matching, 4);
-  assert.deepEqual(agent.results[3].artifacts, ['models/canopy/canopy.step', 'models/canopy/canopy.objects.json']);
-  const stepSidecar = JSON.parse(await projectFile('models/canopy/canopy.objects.json'));
+  assert.deepEqual(agent.results[3].artifacts, ['models/canopy/output/canopy.step', 'models/canopy/output/canopy.objects.json']);
+  const stepSidecar = JSON.parse(await projectFile('models/canopy/output/canopy.objects.json'));
   assert.equal(stepSidecar.schemaVersion, 2);
-  assert.equal(stepSidecar.geometrySha256, createHash('sha256').update(await projectFile('models/canopy/canopy.step')).digest('hex'));
+  assert.equal(stepSidecar.geometrySha256, createHash('sha256').update(await projectFile('models/canopy/output/canopy.step')).digest('hex'));
   assert(stepSidecar.objects.every(({ key, record }) => key && record.id));
   await page.screenshot({ path: artifact + '/agent-request-offline.png' });
   await context.setOffline(false);

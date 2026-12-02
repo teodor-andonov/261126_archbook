@@ -15,7 +15,7 @@ export function build({ cad, inputs, parameters, assignments, scope }) {
     {
       id: 'canopy', name: 'Trimmed canopy', type: 'canopy', shape: surface,
       attributes: { area: Math.round(opening), finish: assignments.canopy?.finish ?? 'anodised' },
-      relationships: { derivedFrom: [reference] }, provenance: { file: 'main.js', function: 'build' },
+      relationships: { derivedFrom: [reference] }, provenance: { file: 'source/main.js', function: 'build' },
     },
     ...supports(cad, parameters.depth, assignments),
     { id: 'area-check', name: 'Canopy area check', type: 'measurement', role: 'analysis',

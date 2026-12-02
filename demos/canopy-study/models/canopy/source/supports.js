@@ -5,7 +5,7 @@ export function supports(cad, depth, assignments) {
       id, name: 'Support ' + (index + 1), type: 'support',
       shape: cad.Box(12, 110, depth).translate([x, 20, -depth]),
       attributes: { depth, finish: assignments[id]?.finish ?? 'anodised' },
-      provenance: { file: 'supports.js', function: 'supports' },
+      provenance: { file: 'source/supports.js', function: 'supports' },
     };
   });
 }

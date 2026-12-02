@@ -10,7 +10,7 @@ const demoPath = 'demos/canopy-study';
 const demo = resolve(demoPath);
 const demoManifest = 'manifest.json';
 const demoIgnores = new Set(['.agents', '.archbook', 'outputs', '.git', 'node_modules', demoManifest]);
-const demoExport = /^(?:models\/(canopy|frame|check)\/\1\.(?:step|3dm|objects\.json)|media\/(?:views\/.*\.png|pages\/.*\.(?:png|pdf)))$/;
+const demoExport = /^(?:models\/(canopy|frame|check)\/(?:output\/)?\1\.(?:step|3dm|objects\.json)|media\/(?:views\/.*\.png|pages\/.*\.(?:png|pdf)))$/;
 
 async function inventory(root, ignored = new Set(), prefix = '') {
   const result = [];

@@ -3,8 +3,8 @@
   "id": "reference",
   "name": "Canopy reference",
   "engine": "rhino",
-  "file": "canopy.3dm",
+  "file": "source/canopy.3dm",
   "companions": {
-    "7c934feb-f033-8949-82e7-1a034f7df8e6": "canopy.step"
+    "7c934feb-f033-8949-82e7-1a034f7df8e6": "output/canopy.step"
   }
 }

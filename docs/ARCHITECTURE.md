@@ -128,11 +128,16 @@ project/
   models/
     reference/
       model.json
-      geometry.3dm
+      source/
+        geometry.3dm
     design/
       model.json
-      main.js
-      assignments.json
+      source/
+        main.js
+        assignments.json
+      output/
+        design.step
+        design.objects.json
   media/
     views/
       working/
@@ -157,7 +162,7 @@ project/
 - Model descriptor identifies stable ID/name, engine/source, entry or file, optional parameters/assignments, typed controls, editable fields, named input IDs, and relevant build scopes. Computational source can span ordinary JavaScript modules.
 - Current source loader uses esbuild-wasm for relative .js imports within a package and provides engine APIs through `build({ cad, parameters, assignments, inputs, scope })`. Optional validation checks parameters. Published records have unique model-local IDs.
 - Common object reference: `{ modelId, id }`. Public record contains identity, name, semantic type, role, optional layer/groups, typed attributes, named relationships, provenance and display parts. The owning worker retains the native shape. A model can supply display parts with a native shape when it can generate them directly. Non-geometric records remain valid.
-- A model's editable assignment contract determines how authored choices are interpreted. Report unmatched assignments; no universal topology naming or automatic retargeting by list index.
+- A model's editable assignment contract determines how authored choices are interpreted. A model can export `assign({ records, assignments, parameters, scope })` to apply properties to built records. It returns an object ID to assignment key map for Inspector editing and can return replacement assignment records for a successful full build. The runtime saves replacements through the file adapter and keeps scoped results read-only. Models without a hook keep the existing ID-based assignment file and report unresolved IDs.
 - Dependency order follows explicit named model inputs. Rebuild resolves upstream models, and Build All evaluates every model in dependency order. Both read `parameters`, `buildScope`, and `previewTolerance` from that model's `model.json`. The Parametric Models panel saves these settings explicitly. A dependency supplies the geometry and records from its configured scope. Legacy parameters files are still readable. Changing preview quality can reuse accepted native geometry.
 - Build revisions cover source snapshots, project conventions and upstream versions. Cancel retires pending workers and prevents obsolete acceptance. Keep valid accepted results on failure/cancellation where possible. Export/inspect require fresh results and must not silently rebuild.
 - Native computation and tessellation are distinct, with separate timings.
@@ -172,7 +177,7 @@ project/
 - Current computational dependency exchange uses per-object STEP data (including across workers using the same engine), imported by the receiving engine. The model can restrict imported objects by input slot. This is a practical conversion route, not a universal native geometry format.
 - Direct precise Rhino-to-SMLib input remains unresolved. A Rhino Model can provide one combined STEP companion and a version 2 object sidecar through `stepCompanion`. The sidecar pairs named STEP geometry with Rhino object GUIDs and verifies the STEP checksum. The individual-file companion map remains readable for existing projects. Saved mesh absence may use the companion for preview. No mesh fallback for exact computation.
 - Explicit STEP export writes one combined geometry file and one JSON sidecar per Model. The sidecar uses the STEP object names to associate geometry with Archbook records and includes a SHA-256 digest of the geometry file. Internal per-object dependency exchange stays in memory.
-- 3DM export writes supported B-reps and standalone curves into one Rhino 8 archive via OpenCascade. Both carry IDs and attributes in object User Text. Face conversion supports planar and nonperiodic NURBS faces with valid trim topology. Unsupported or invalid conversions report the source object.
+- 3DM export writes supported B-reps and standalone curves into one Rhino 8 archive via OpenCascade. Object User Text flattens nested record keys with `__` and stores lists as JSON array strings. Face conversion supports planar and nonperiodic NURBS faces with valid trim topology. Unsupported or invalid conversions report the source object.
 - USD-BRep and other interchange paths remain potential future capabilities. Validate conversion with representative trimmed surfaces, curves, topology, orientation, units, tolerance and downstream operations; publish supported scope instead of claiming universal interoperability.
 - Longer-term exact exchange strategy, efficient native sharing and performance on real design packages are open implementation questions.
 

@@ -160,6 +160,17 @@ function convertBrep(oc, rhino, faceShapes, own) {
   return brep;
 }
 
+function writeUserText(attributes, value, prefix = '') {
+  for (const [key, field] of Object.entries(value)) {
+    const path = prefix ? prefix + '__' + key : key;
+    if (field && typeof field === 'object' && !Array.isArray(field) && Object.keys(field).length) {
+      writeUserText(attributes, field, path);
+    } else if (field !== undefined) {
+      attributes.setUserString(path, typeof field === 'string' ? field : JSON.stringify(field));
+    }
+  }
+}
+
 export async function exportRhino(entries, unit, upAxis) {
   const [{ oc, replicad }, rhino] = await Promise.all([openCascade(), rhinoModule()]);
   const document = new rhino.File3dm();
@@ -178,12 +189,7 @@ export async function exportRhino(entries, unit, upAxis) {
         }
         const attributes = own(new rhino.ObjectAttributes());
         attributes.name = record.name ?? record.id;
-        for (const [key, value] of Object.entries(record.attributes ?? {})) {
-          attributes.setUserString(key, typeof value === 'string' ? value : JSON.stringify(value));
-        }
-        attributes.setUserString('archbook.modelId', record.modelId);
-        attributes.setUserString('archbook.objectId', record.id);
-        attributes.setUserString('archbook.record', JSON.stringify(record));
+        writeUserText(attributes, record);
         const objects = own(document.objects);
         if (faces.length) objects.addBrep(geometry, attributes);
         else objects.addCurve(geometry, attributes);
