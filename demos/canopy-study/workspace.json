@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "layout": {
+    "kind": "split",
+    "axis": "x",
+    "ratio": 0.2,
+    "a": {
+      "kind": "stack",
+      "id": "s1",
+      "tabs": [
+        "project",
+        "model",
+        "editor"
+      ],
+      "active": "editor"
+    },
+    "b": {
+      "kind": "split",
+      "axis": "x",
+      "ratio": 0.647952558662645,
+      "a": {
+        "kind": "stack",
+        "id": "s2",
+        "tabs": [
+          "viewer"
+        ],
+        "active": "viewer"
+      },
+      "b": {
+        "kind": "stack",
+        "id": "s3",
+        "tabs": [
+          "inspector"
+        ],
+        "active": "inspector"
+      }
+    }
+  }
+}
