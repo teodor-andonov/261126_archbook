@@ -6,7 +6,27 @@ import test from 'node:test';
 import { nodeProjectFiles } from '../scripts/support/node-project-files.js';
 import { discoverProject } from '../src/tools/project/discover.js';
 import { createProject, initializeWorkingView, openProject } from '../src/tools/project/project.js';
-import { defaultView } from '../src/tools/project/views.js';
+import { defaultView, viewObjectLocks } from '../src/tools/project/views.js';
+
+test('view locks can override a model or an individual object in either direction', () => {
+  const objectKey = ({ modelId, id }) => JSON.stringify([modelId, id === 'rhino-guid' ? 'curve' : id]);
+  const locked = { modelId: 'reference', id: 'surface', locked: true };
+  const curve = { modelId: 'reference', id: 'curve' };
+  const grid = { modelId: 'grid', id: 'surface' };
+  const inherited = viewObjectLocks({}, objectKey);
+  assert.equal(inherited(locked, objectKey(locked)), true);
+  assert.equal(inherited(curve, objectKey(curve)), false);
+  const overridden = viewObjectLocks({ objectLocks: [
+    { modelId: 'reference', id: 'rhino-guid', locked: true },
+    { modelId: 'reference', locked: false },
+    { modelId: 'grid', locked: true },
+    { modelId: 'grid', id: 'surface', locked: false },
+  ] }, objectKey);
+  assert.equal(overridden(locked, objectKey(locked)), false);
+  assert.equal(overridden(curve, objectKey(curve)), true);
+  assert.equal(overridden(grid, objectKey(grid)), false);
+  assert.equal(overridden({ modelId: 'grid', id: 'edge' }, objectKey({ modelId: 'grid', id: 'edge' })), true);
+});
 
 async function openFixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'archbook-discovery-'));

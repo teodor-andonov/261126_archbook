@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { defaultCamera, viewStyle } from '../tools/project/views.js';
+import { defaultCamera, viewObjectLocks, viewStyle } from '../tools/project/views.js';
 import { recordColor, viewColorAnalysis } from './view-colors.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
@@ -224,7 +224,7 @@ export function createScene(upAxis = 'Z', { forExport = false } = {}) {
     }
   }
 
-  function addGeometry(part, color, style, record) {
+  function addGeometry(part, color, style, record, locked) {
     const key = objectKey(record);
     const bounds = anchors.get(key) ?? new THREE.Box3();
     const surfaceColor = color ?? style.surface ?? '#b6b6b6';
@@ -237,7 +237,7 @@ export function createScene(upAxis = 'Z', { forExport = false } = {}) {
       bounds.union(geometry.boundingBox);
       const material = appearance('mesh', surfaceColor, style.opacity ?? 1);
       const mesh = new THREE.Mesh(geometry, material);
-      mesh.userData = { record, selectionKey: key, kind: 'mesh', base: material };
+      mesh.userData = { record, selectionKey: key, kind: 'mesh', base: material, locked };
       items.push(mesh);
     }
     const boundary = part.boundary ?? Boolean(part.positions?.length);
@@ -254,7 +254,7 @@ export function createScene(upAxis = 'Z', { forExport = false } = {}) {
         boundary ? style.edgeOpacity ?? 0.65 : style.curveOpacity ?? style.edgeOpacity ?? 1, lineWidth);
       const item = lineItem(lines, material);
       item.renderOrder = boundary ? 1 : 2;
-      item.userData = { record, selectionKey: key, kind: 'line', base: material, boundary, lines, width: lineWidth };
+      item.userData = { record, selectionKey: key, kind: 'line', base: material, boundary, lines, width: lineWidth, locked };
       items.push(item);
       bounds.union(item.geometry.boundingBox);
     }
@@ -264,7 +264,7 @@ export function createScene(upAxis = 'Z', { forExport = false } = {}) {
       geometry.computeBoundingBox();
       const material = appearance('point', surfaceColor, 1);
       const item = new THREE.Points(geometry, material);
-      item.userData = { record, selectionKey: key, kind: 'point', base: material };
+      item.userData = { record, selectionKey: key, kind: 'point', base: material, locked };
       items.push(item);
       bounds.union(geometry.boundingBox);
     }
@@ -277,6 +277,7 @@ export function createScene(upAxis = 'Z', { forExport = false } = {}) {
     const style = viewStyle(view);
     colorAnalysis = viewColorAnalysis(style, view.analysis);
     resolveKey = objectKeys(records);
+    const isLocked = viewObjectLocks(view, resolveKey);
     const opacity = view.style?.backgroundOpacity;
     renderer.setClearColor(view.style?.background ?? '#f2f2f2',
       Number.isFinite(opacity) ? THREE.MathUtils.clamp(opacity, 0, 1) : 1);
@@ -292,7 +293,8 @@ export function createScene(upAxis = 'Z', { forExport = false } = {}) {
       const categoryOpacity = colorAnalysis?.opacity?.[record.attributes?.[colorAnalysis.attribute]];
       const objectStyle = Number.isFinite(categoryOpacity)
         ? { ...style, opacity: THREE.MathUtils.clamp(categoryOpacity, 0, 1) } : style;
-      for (const part of record.parts) addGeometry(part, color, objectStyle, record);
+      const locked = isLocked(record, key);
+      for (const part of record.parts) addGeometry(part, color, objectStyle, record, locked);
     });
     for (const box of anchors.values()) bounds.union(box);
     bounds.getCenter(boundsCentre);
@@ -360,7 +362,7 @@ export function createScene(upAxis = 'Z', { forExport = false } = {}) {
 
   function pick(event) {
     const ray = pointerRay(event);
-    const candidates = items.filter(({ userData, material }) => !userData.boundary && material.opacity > 0);
+    const candidates = items.filter(({ userData, material }) => !userData.locked && !userData.boundary && material.opacity > 0);
     const hits = ray.intersectObjects(candidates, false);
     const surface = hits.find(({ object }) => object.isMesh);
     const depthTolerance = !surface ? 0 : camera.isOrthographicCamera ? (camera.top - camera.bottom) / camera.zoom / height

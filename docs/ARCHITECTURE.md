@@ -184,6 +184,7 @@ project/
 ### View and page contracts
 
 - Saved View JSON contains stable ID/name, model references, camera, style, filters, analysis and annotations. Store object refs/anchors or explicit project-space positions/endpoints as appropriate. New annotations have stable IDs; legacy annotations without IDs remain readable.
+- Objects can declare an optional boolean `locked`. View `objectLocks` rules contain `modelId`, an optional object `id`, and a boolean `locked`. An object rule takes precedence over a model rule, which takes precedence over the object property. Locked geometry remains visible and available in the Object Explorer. Viewport picking passes through it and viewport manipulation cannot target it.
 - Use a common scene/display pipeline for Model Editor, View Editor and view rendering. Current Three.js scene provides picking, navigation, analytical styling and annotation overlays. View export uses saved definition, not transient selection or hide/isolate overrides.
 - Page JSON contains ID/name, units, dimensions, background and ordered elements with stable IDs, position/size and element-specific properties. Elements can reference a saved view by ID, an image asset by path, or authored text/shapes/lines.
 - Page rendering resolves linked views against fresh model results. Current exports use canvas/PNG and pdf-lib; PDF text is vector text, linked views/images rasterised. Rendering quality and advanced vector linework are evolving concerns.

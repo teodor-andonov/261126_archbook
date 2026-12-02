@@ -151,7 +151,7 @@ export function buildViewPanel(panel, app) {
       cameraSignature = signature;
     }
     const nextRecords = app.records();
-    const nextDisplay = JSON.stringify([view.models, view.style, view.hidden, view.filters, view.highlights, view.analysis]);
+    const nextDisplay = JSON.stringify([view.models, view.style, view.hidden, view.filters, view.highlights, view.analysis, view.objectLocks]);
     if (loaded !== view || displaySignature !== nextDisplay || records.length !== nextRecords.length ||
         records.some((item, index) => item !== nextRecords[index])) {
       stage.setRecords(nextRecords, view);
@@ -338,6 +338,13 @@ export function viewProperties(panel, app) {
       const details = group('Visibility and analysis',
         edit('Hidden objects', 'hidden', jsonInput([]), []), edit('Filters', 'filters', jsonInput([]), []),
         edit('Analysis colours and legend', 'analysis', jsonInput({}), {}), edit('Highlighted objects', 'highlights', jsonInput([]), []));
+      details.append(bind('Object lock overrides', jsonInput([]), () => view.objectLocks ?? [], (value) => {
+        if (!Array.isArray(value) || value.some((rule) => typeof rule?.modelId !== 'string' || !rule.modelId ||
+            (rule.id !== undefined && (typeof rule.id !== 'string' || !rule.id)) || typeof rule.locked !== 'boolean')) {
+          throw new Error('Enter an array of objects with modelId, optional id, and a boolean locked value.');
+        }
+        update({ objectLocks: value });
+      }));
       panel.replaceChildren(rendered, camera, references, appearance, details);
     }
     sync = () => controls.forEach((control) => control());
