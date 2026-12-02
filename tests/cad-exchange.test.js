@@ -53,7 +53,8 @@ test('trimmed reference survives exact STEP and 3DM conversion through both engi
       const body = await engine.importStep(step);
       try {
         const record = { modelId: name, id: 'curved-face', attributes: { opening: true, classification: 'reference' } };
-        const bytes = await exportRhino([{ step: await engine.exportStep([body]), record }], 'mm', 'Z');
+        const { data: bytes, failures } = await exportRhino([{ step: await engine.exportStep([body]), record }], 'mm', 'Z');
+        assert.deepEqual(failures, []);
         const file = rhino.File3dm.fromByteArray(bytes);
         try {
           assert.equal(file.settings.modelUnitSystem, rhino.UnitSystem.Millimeters);

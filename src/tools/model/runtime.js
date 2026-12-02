@@ -274,6 +274,10 @@ export function createRuntime(initialProject, createWorker, compile, notify = ()
       const worker = s.worker;
       const result = await worker.run(format, {});
       if (s.worker !== worker || !await fresh(id)) throw new Error('The model changed during export. Rebuild and try again.');
+      if (format === '3dm' && !result.exportedCount) {
+        const details = result.failures.map(({ id: objectId, message }) => objectId + ': ' + message);
+        throw new Error(['3DM export failed for all ' + details.length + ' objects.', ...details].join('\n'));
+      }
       const model = byId(project, 'model', id);
       const base = modelExportBase(model, format);
       const path = base + '.' + format;
@@ -301,7 +305,8 @@ export function createRuntime(initialProject, createWorker, compile, notify = ()
         await writeJSON(project.files, sidecarPath, sidecar);
         artifacts.push(sidecarPath);
       }
-      return { path, artifacts, exportMs: result.exportMs };
+      const { exportMs, exportedCount, failures } = result;
+      return format === '3dm' ? { path, artifacts, exportMs, exportedCount, failures } : { path, artifacts, exportMs };
     },
     close() {
       if (batch) batch.cancelled = true;

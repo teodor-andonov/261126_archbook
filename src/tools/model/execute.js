@@ -110,11 +110,18 @@ export function createEvaluator(importSource, exportRhino) {
       const { engine, payload: { id, units, upAxis } } = accepted;
       async function* entries() {
         for (const record of objects) {
-          yield { record: publicRecord(id, record), step: await engine.exportStep([record.shape]) };
+          const exportedRecord = publicRecord(id, record);
+          let step;
+          try {
+            step = await engine.exportStep([record.shape]);
+          } catch (error) {
+            yield { record: exportedRecord, failure: 'STEP preparation failed: ' + (error?.message ?? error) };
+            continue;
+          }
+          yield { record: exportedRecord, step };
         }
       }
-      const data = await exportRhino(entries(), units, upAxis);
-      return { data, exportMs: performance.now() - start };
+      return { ...await exportRhino(entries(), units, upAxis), exportMs: performance.now() - start };
     }
     throw new Error('Unknown model operation: ' + action);
   };

@@ -66,11 +66,13 @@ function render() {
 
 function log(text, type = 'info') {
   const message = String(text);
-  status.textContent = message;
+  status.textContent = message.split('\n', 1)[0];
   status.classList.toggle('error', type === 'error');
   if (state.messages.at(-1)?.text === message && state.messages.at(-1)?.type === type) return;
   context.update({ messages: [...state.messages, { text: message, type }].slice(-120) });
 }
+
+const elapsedSeconds = (milliseconds) => (milliseconds / 1000).toFixed(2) + ' s';
 
 function closePopup() {
   if (!dialog.open) return;
@@ -356,7 +358,7 @@ function attach(project) {
         const entry = app.assignments.get(path);
         if (entry && !saves.has(entry)) app.assignments.delete(path);
       }
-      const timings = [values.computeMs && ('compute ' + Math.round(values.computeMs) + ' ms'), 'preview ' + Math.round(values.tessellationMs) + ' ms'].filter(Boolean);
+      const timings = [values.computeMs !== undefined && ('compute ' + elapsedSeconds(values.computeMs)), 'preview ' + elapsedSeconds(values.tessellationMs)].filter(Boolean);
       log(id + ' · ' + values.records.length + ' objects · ' + timings.join(' · '));
       if (values.missingAssignments?.length) log('Unresolved assignments: ' + values.missingAssignments.join(', '), 'warning');
       for (const diagnostic of values.diagnostics ?? []) log(id + '/' + diagnostic.id + ' · ' + diagnostic.message, 'warning');
@@ -611,7 +613,7 @@ function showBuildProgress() {
   const build = app.build;
   if (!build) return;
   const seconds = Math.floor((performance.now() - build.startedAt) / 1000);
-  status.textContent = build.message + ' · ' + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+  status.textContent = build.message + ' · ' + seconds + ' s';
   status.classList.remove('error');
 }
 
@@ -626,8 +628,9 @@ function buildProgress(id, { phase, done, total }) {
 }
 
 async function rebuild(id, force = false, agent = false) {
-  const build = app.build = { runtime: state.runtime, id, started: false, startedAt: performance.now(), message: 'Preparing build' };
+  const build = app.build = { runtime: state.runtime, id, started: false, startedAt: performance.now(), message: id ? 'Preparing build for ' + id : 'Preparing Build All' };
   const timer = setInterval(showBuildProgress, 1000);
+  log(build.message);
   showBuildProgress();
   render();
   try {
@@ -665,10 +668,16 @@ add('model.cancel', 'Cancel build', cancelBuild, () => Boolean(app.build?.starte
 async function runModelExport(id, format) {
   const { files } = state.project;
   const runtime = state.runtime;
+  log('Exporting ' + id + ' to ' + format.toUpperCase());
   await refresh(files);
   const result = await runtime.exportModel(id, format);
   await refresh(files);
-  log('Wrote ' + result.path + ' · ' + Math.round(result.exportMs) + ' ms');
+  const summary = 'Wrote ' + result.path + ' · ' + elapsedSeconds(result.exportMs);
+  if (result.failures?.length) {
+    const counts = result.exportedCount + ' exported, ' + result.failures.length + ' failed';
+    const details = result.failures.map(({ id, message }) => id + ': ' + message);
+    log([summary + ' · ' + counts, ...details].join('\n'), 'warning');
+  } else log(summary);
   return result;
 }
 add('model.export', 'Export active model', async (id = state.activeModel, format) => {
@@ -981,11 +990,12 @@ add('page.element.remove', 'Remove page element', (pageId, elementId) => {
 }, ready);
 async function runArtworkExport(type, id, options) {
   const runtime = state.runtime;
+  log('Exporting ' + type + ' ' + id + ' to ' + options.format.toUpperCase());
   await refresh();
   const project = state.project;
   const result = await exportArtwork(project, runtime, type, id, options);
   await refresh(project.files);
-  log('Wrote ' + result.path + ' · ' + Math.round(result.exportMs) + ' ms');
+  log('Wrote ' + result.path + ' · ' + elapsedSeconds(result.exportMs));
   return result;
 }
 add('view.export', 'Export saved view image', async (id = state.activeView) => {

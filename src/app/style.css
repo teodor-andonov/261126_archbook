@@ -75,6 +75,7 @@ button.primary:hover:not(:disabled) { background: var(--surface-hover); }
 .code-host { flex: 1; min-height: 0; overflow: auto; }
 .code-host .cm-editor { height: 100%; }
 .panel-status, .log { padding: 4px 7px; overflow-wrap: anywhere; border-bottom: 1px solid var(--line); }
+.log { white-space: pre-wrap; }
 dialog { max-height: 85dvh; border: 0; border-radius: 7px; padding: 0; background: var(--surface); color: var(--fg); box-shadow: var(--dialog-shadow); }
 dialog::backdrop { background: var(--backdrop); }
 #popup { width: min(680px, 88vw); height: min(510px, 82vh); }

@@ -33,14 +33,61 @@ function nurbsCurve(rhino, spline, dimension, own) {
   return curve;
 }
 
+function circularFrame(oc, rhino, evaluate, start, own) {
+  const first = evaluate(start);
+  const quarter = evaluate(start + Math.PI / 2);
+  const opposite = evaluate(start + Math.PI);
+  const center = own(new oc.gp_Pnt(
+    (first.X() + opposite.X()) / 2,
+    (first.Y() + opposite.Y()) / 2,
+    (first.Z() + opposite.Z()) / 2,
+  ));
+  const plane = own(rhino.Plane.createFromPoints(own(point(rhino, center)),
+    own(point(rhino, first)), own(point(rhino, quarter))));
+  return { plane, radius: center.Distance(first) };
+}
+
+function revolutionSurface(oc, rhino, adapt, type, { UMin, UMax, VMin, VMax }, own) {
+  const at = (u, v) => own(adapt.Value(u, v));
+  const { plane } = circularFrame(oc, rhino, (u) => at(u, (VMin + VMax) / 2), UMin, own);
+  const origin = own(rhino.Plane.pointAt(plane, 0, 0)), normal = own(rhino.Plane.normal(plane));
+  const end = own(rhino.Point3d.create(origin.X + normal.X, origin.Y + normal.Y, origin.Z + normal.Z));
+  const axis = own(rhino.Line.create(origin, end));
+  const profilePoint = (v) => own(point(rhino, at(UMin, v)));
+  let profile;
+  if (type === oc.GeomAbs_SurfaceType.GeomAbs_Cylinder || type === oc.GeomAbs_SurfaceType.GeomAbs_Cone) {
+    const line = own(rhino.Line.create(profilePoint(VMin), profilePoint(VMax)));
+    profile = own(new rhino.LineCurve(line, VMin, VMax));
+  } else {
+    const meridian = circularFrame(oc, rhino, (v) => at(UMin, v), VMin, own);
+    const circle = own(rhino.Circle.create(meridian.plane, meridian.radius));
+    const arc = own(rhino.Arc.create(circle, Math.min(VMax - VMin, 2 * Math.PI)));
+    profile = own(new rhino.ArcCurve(arc, VMin, VMax));
+  }
+  // Rotation starts from the meridian at UMin. Retain the STEP angles as
+  // the surface domain so the original 2D trim curves still apply.
+  const surface = own(rhino.RevSurface.create(profile, axis, 0, Math.min(UMax - UMin, 2 * Math.PI)));
+  if (!surface?.setDomain(0, own(rhino.Interval.create(UMin, UMax)))) {
+    throw new Error('Could not preserve the parameter domain of the Rhino surface of revolution.');
+  }
+  return surface;
+}
+
 function makeSurface(oc, rhino, face, own) {
-  const source = own(oc.BRep_Tool.Surface(face));
+  let source = own(oc.BRep_Tool.Surface(face));
   if (typeof source.NbUPoles !== 'function') {
     const adapt = own(new oc.BRepAdaptor_Surface(face, true));
-    if (adapt.GetType() !== oc.GeomAbs_SurfaceType.GeomAbs_Plane) {
-      throw new Error('3DM export currently supports planes and NURBS faces. Convert analytic or periodic surfaces to NURBS before export.');
+    const type = adapt.GetType();
+    const kinds = oc.GeomAbs_SurfaceType;
+    const bounds = oc.BRepTools.UVBounds(face);
+    if ([kinds.GeomAbs_Cylinder, kinds.GeomAbs_Cone, kinds.GeomAbs_Sphere, kinds.GeomAbs_Torus].includes(type)) {
+      return revolutionSurface(oc, rhino, adapt, type, bounds, own);
     }
-    const { UMin, UMax, VMin, VMax } = oc.BRepTools.UVBounds(face);
+    if (type !== kinds.GeomAbs_Plane) {
+      const name = Object.keys(kinds).find((key) => kinds[key] === type)?.replace('GeomAbs_', '');
+      throw new Error('Unsupported STEP face surface type: ' + (name ?? type.value));
+    }
+    const { UMin, UMax, VMin, VMax } = bounds;
     const result = own(rhino.NurbsSurface.create(3, false, 2, 2, 2, 2));
     setKnots(own(result.knotsU), [UMin, UMax]);
     setKnots(own(result.knotsV), [VMin, VMax]);
@@ -53,7 +100,12 @@ function makeSurface(oc, rhino, face, own) {
     return result;
   }
 
-  if (source.IsUPeriodic() || source.IsVPeriodic()) throw new Error('Periodic NURBS surfaces are outside the current 3DM converter.');
+  if (source.IsUPeriodic() || source.IsVPeriodic()) {
+    const { UMin, UMax, VMin, VMax } = oc.BRepTools.UVBounds(face);
+    // Clamp a copy to the trimmed domain while retaining its UV coordinates.
+    source = own(source.Copy());
+    source.Segment(UMin, UMax, VMin, VMax);
+  }
   const nu = source.NbUPoles(), nv = source.NbVPoles();
   const result = own(rhino.NurbsSurface.create(3, source.IsURational() || source.IsVRational(),
     source.UDegree() + 1, source.VDegree() + 1, nu, nv));
@@ -133,8 +185,20 @@ function convertBrep(oc, rhino, faceShapes, own) {
       const loopType = wire.IsSame(outer) ? rhino.BrepLoopType.Outer : rhino.BrepLoopType.Inner;
       const loop = own(loops.add(loopType, rhinoFace));
       for (const edge of explore(oc, wire, 'TopAbs_EDGE', 'Edge', own)) {
-        if (oc.BRep_Tool.Degenerated(edge)) throw new Error('Degenerate edge cannot be exported as a precise Rhino BRep.');
         const reverseEdge = edge.Orientation() === reversed;
+        const pcurve = own(new oc.BRepAdaptor_Curve2d(edge, face));
+        const trimmed = own(new oc.Geom2d_TrimmedCurve(own(pcurve.Curve()), pcurve.FirstParameter(), pcurve.LastParameter(), true, true));
+        if (reverseEdge) trimmed.Reverse();
+        const trimCurve = nurbsCurve(rhino, own(oc.Geom2dConvert.CurveToBSplineCurve(trimmed)), 2, own);
+        const trimIndex = brep.addTrimCurve(trimCurve);
+        if (oc.BRep_Tool.Degenerated(edge)) {
+          const [sourceVertex] = explore(oc, edge, 'TopAbs_VERTEX', 'Vertex', own);
+          const index = vertexAt(own(oc.BRep_Tool.Pnt(sourceVertex)), oc.BRep_Tool.Tolerance(sourceVertex));
+          const vertex = own(vertices.get(index));
+          const iso = surface.isIsoparametric(trimCurve);
+          own(trims.addSingularTrim(vertex, loop, iso, trimIndex)).setTolerances(1e-7, 1e-7);
+          continue;
+        }
         let known = knownEdges.find((entry) => edge.IsSame(entry.source));
         if (!known) {
           const { returnValue, First, Last } = oc.BRep_Tool.Curve(edge);
@@ -147,11 +211,7 @@ function convertBrep(oc, rhino, faceShapes, own) {
           known = { source: edge, rhinoEdge };
           knownEdges.push(known);
         }
-        const pcurve = own(new oc.BRepAdaptor_Curve2d(edge, face));
-        const trimmed = own(new oc.Geom2d_TrimmedCurve(own(pcurve.Curve()), pcurve.FirstParameter(), pcurve.LastParameter(), true, true));
-        if (reverseEdge) trimmed.Reverse();
-        const trimCurve = nurbsCurve(rhino, own(oc.Geom2dConvert.CurveToBSplineCurve(trimmed)), 2, own);
-        own(trims.add(known.rhinoEdge, reverseEdge, loop, brep.addTrimCurve(trimCurve))).setTolerances(1e-7, 1e-7);
+        own(trims.add(known.rhinoEdge, reverseEdge, loop, trimIndex)).setTolerances(1e-7, 1e-7);
       }
     }
   }
@@ -174,9 +234,16 @@ function writeUserText(attributes, value, prefix = '') {
 export async function exportRhino(entries, unit, upAxis) {
   const [{ oc, replicad }, rhino] = await Promise.all([openCascade(), rhinoModule()]);
   const document = new rhino.File3dm();
+  const failures = [];
+  let exportedCount = 0;
   try {
     document.settings.modelUnitSystem = rhino.UnitSystem[units[unit] ?? 'Millimeters'];
-    for await (const { step, record } of entries) {
+    for await (const { step, record, failure } of entries) {
+      const { id, name } = record;
+      if (failure) {
+        failures.push({ id, name, message: failure });
+        continue;
+      }
       const owned = [];
       const own = (value) => { owned.push(value); return value; };
       try {
@@ -191,18 +258,24 @@ export async function exportRhino(entries, unit, upAxis) {
         attributes.name = record.name ?? record.id;
         writeUserText(attributes, record);
         const objects = own(document.objects);
-        if (faces.length) objects.addBrep(geometry, attributes);
-        else objects.addCurve(geometry, attributes);
+        const objectId = faces.length ? objects.addBrep(geometry, attributes) : objects.addCurve(geometry, attributes);
+        if (!objectId || objectId === '00000000-0000-0000-0000-000000000000') {
+          throw new Error('Could not add the geometry to the Rhino document.');
+        }
+        exportedCount++;
       } catch (error) {
-        throw new Error('3DM export failed for ' + record.id + ': ' + (error?.message ?? error), { cause: error });
+        failures.push({ id, name, message: String(error?.message ?? error) });
       } finally {
         for (const value of owned.reverse()) value?.delete?.();
       }
     }
+    if (!exportedCount) return { exportedCount, failures };
     const options = new rhino.File3dmWriteOptions();
     try {
       options.version = 8;
-      return document.toByteArray(options);
+      const data = document.toByteArray(options);
+      if (!data?.length) throw new Error('Could not serialize the Rhino document.');
+      return { data, exportedCount, failures };
     } finally {
       options.delete();
     }
