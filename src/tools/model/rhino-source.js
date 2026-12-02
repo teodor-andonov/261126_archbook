@@ -43,6 +43,23 @@ export async function readRhino(bytes, projectUnits, upAxis, companions = {}) {
     const records = [];
     const objects = document.objects;
     const layers = document.layers;
+    const layerInfo = new Map();
+    for (const layer of layers) {
+      layerInfo.set(layer.id, { name: layer.name, index: layer.index, parent: layer.parentLayerId });
+      layer.delete();
+    }
+    const layerPaths = new Map([...layerInfo.values()].map((layer) => {
+      const names = [layer.name];
+      const visited = new Set();
+      let parent = layer.parent;
+      while (layerInfo.has(parent) && !visited.has(parent)) {
+        visited.add(parent);
+        const entry = layerInfo.get(parent);
+        names.unshift(entry.name);
+        parent = entry.parent;
+      }
+      return [layer.index, { name: layer.name, path: names.join('::') }];
+    }));
     let index = 0;
     for (const item of objects) {
       index++;
@@ -50,7 +67,7 @@ export async function readRhino(bytes, projectUnits, upAxis, companions = {}) {
       const attributes = item.attributes;
       const id = String(attributes.objectId);
       const metadata = Object.fromEntries(attributes.getUserStrings());
-      const layer = layers.get(attributes.layerIndex)?.name;
+      const layer = layerPaths.get(attributes.layerIndex);
       const meshes = [];
       const boundaries = [];
       if (geometry instanceof rhino.Mesh) meshes.push(geometry);
@@ -105,7 +122,7 @@ export async function readRhino(bytes, projectUnits, upAxis, companions = {}) {
       if (!parts.length) diagnostic = 'No supported preview geometry or STEP companion.';
       records.push({
         id, name: attributes.name || 'Reference ' + index, role: 'input',
-        type: geometry.constructor.name, attributes: metadata, layer,
+        type: geometry.constructor.name, attributes: metadata, layer: layer?.path,
         groups: (attributes.getGroupList() ?? []).map(String),
         parts, diagnostic,
       });

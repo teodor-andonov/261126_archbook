@@ -1,13 +1,13 @@
-import { byId, resourceName, saveDraft, sourcePath } from '../project/project.js';
+import { byId, saveDraft, sourcePath } from '../project/project.js';
 import { joinPath, listTree, parentPath, readJSON, writeJSON } from '../project/files.js';
 
 const digest = async (value) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', value))).join('.');
 
-export function modelExportBase(model, format) {
+export function modelExportBase(model, format, scope = null) {
   const { descriptor } = model;
   const authored = new Set([descriptor.file, descriptor.stepCompanion?.step, descriptor.stepCompanion?.objects,
     ...Object.values(descriptor.companions ?? {})].filter(Boolean).map((path) => sourcePath(model, path).toLowerCase()));
-  const preferred = sourcePath(model, 'output/' + resourceName(model));
+  const preferred = sourcePath(model, scope == null ? 'output/model' : 'output/model-evaluation');
   const conflicts = (base) => authored.has((base + '.' + format).toLowerCase()) ||
     (format === 'step' && authored.has((base + '.objects.json').toLowerCase()));
   let base = preferred;
@@ -55,6 +55,7 @@ async function modelSource(project, model) {
       return revisions(revision.map((entry) => entry[0] === path ? [path, hash] : entry));
     },
     parameters: typeof settings.parameters === 'string' ? json(settings.parameters) : settings.parameters ?? {},
+    objectProperties: settings.objectProperties,
     scope: buildScope ?? null,
     tolerance: previewTolerance ?? 0.5,
     assignments: json(d.assignments),
@@ -189,7 +190,7 @@ export function createRuntime(initialProject, createWorker, compile, notify = ()
         result = await worker.run('build', {
           id, engine: d.engine, code, inputs, tolerance, scope, units: project.project.units ?? 'mm',
           upAxis: project.project.upAxis ?? 'Z', parameters: source.parameters,
-          assignments: source.assignments, bytes: source.bytes, companions: source.companions,
+          assignments: source.assignments, objectProperties: source.objectProperties, bytes: source.bytes, companions: source.companions,
           stepCompanion: source.stepCompanion,
         }, report);
       }
@@ -225,7 +226,8 @@ export function createRuntime(initialProject, createWorker, compile, notify = ()
         s.pending = undefined;
         s.version++;
       }
-      announce(id, { ...published, scope, computeMs: result.computeMs ?? 0, error: undefined, status: 'ready',
+      const evaluation = scope != null || Object.values(d.inputs ?? {}).some((target) => state(target).evaluation);
+      announce(id, { ...published, scope, evaluation, computeMs: result.computeMs ?? 0, error: undefined, status: 'ready',
         revision: revision.revision, geometryRevision: revision.geometryRevision, inputs: versions });
       return s;
     } catch (error) {
@@ -279,7 +281,7 @@ export function createRuntime(initialProject, createWorker, compile, notify = ()
         throw new Error(['3DM export failed for all ' + details.length + ' objects.', ...details].join('\n'));
       }
       const model = byId(project, 'model', id);
-      const base = modelExportBase(model, format);
+      const base = modelExportBase(model, format, s.evaluation ? 'evaluation' : null);
       const path = base + '.' + format;
       await project.files.mkdir(parentPath(path));
       const artifacts = [path];

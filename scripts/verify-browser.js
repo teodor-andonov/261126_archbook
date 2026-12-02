@@ -567,10 +567,10 @@ try {
   assert.equal(agent.status, 'succeeded', JSON.stringify(agent));
   assert.equal(agent.results[1].count, 4);
   assert.equal(agent.results[2].matching, 4);
-  assert.deepEqual(agent.results[3].artifacts, ['models/canopy/output/canopy.step', 'models/canopy/output/canopy.objects.json']);
-  const stepSidecar = JSON.parse(await projectFile('models/canopy/output/canopy.objects.json'));
+  assert.deepEqual(agent.results[3].artifacts, ['models/canopy/output/model.step', 'models/canopy/output/model.objects.json']);
+  const stepSidecar = JSON.parse(await projectFile('models/canopy/output/model.objects.json'));
   assert.equal(stepSidecar.schemaVersion, 2);
-  assert.equal(stepSidecar.geometrySha256, createHash('sha256').update(await projectFile('models/canopy/output/canopy.step')).digest('hex'));
+  assert.equal(stepSidecar.geometrySha256, createHash('sha256').update(await projectFile('models/canopy/output/model.step')).digest('hex'));
   assert(stepSidecar.objects.every(({ key, record }) => key && record.id));
   await page.screenshot({ path: artifact + '/agent-request-offline.png' });
   await context.setOffline(false);

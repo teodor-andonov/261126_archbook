@@ -44,7 +44,7 @@ export function createEvaluator(importSource, exportRhino) {
         records = await readRhino(payload.bytes, payload.units, payload.upAxis, companions);
         const locations = payload.stepCompanion ? stepObjectLocations(payload.stepCompanion) : new Map();
         for (const [index, record] of records.entries()) {
-          const layer = record.layer ?? 'unlayered';
+          const layer = record.layer?.split('::').at(-1) ?? 'unlayered';
           const type = record.type.replace(/([a-z])([A-Z])/g, '$1-$2').toLowerCase();
           record.rhinoGuid = record.id;
           const step = locations.get(record.id);
@@ -62,6 +62,11 @@ export function createEvaluator(importSource, exportRhino) {
       }
       const ids = new Set(records.map(({ id }) => id));
       if (ids.size !== records.length) throw new Error('Duplicate object IDs in model: ' + payload.id);
+      for (const record of records) {
+        if (!Object.hasOwn(payload.objectProperties ?? {}, record.id)) continue;
+        const locked = payload.objectProperties[record.id]?.locked;
+        if (typeof locked === 'boolean') record.locked = locked;
+      }
       const computeMs = performance.now() - start;
       const next = { records, engine, payload, companions };
       const preview = previewRecords(next, payload.tolerance, report);

@@ -72,14 +72,19 @@ export async function modelEngine(name) {
         }
       },
       mesh(shape, tolerance) {
-        if (isCurve(shape)) return curvePreview(shape instanceof cad.Wire ? shape.edges() : [shape], tolerance);
+        if (shape instanceof cad.Wire) return curvePreview(shape.edges(), tolerance);
+        if (isCurve(shape)) return curvePreview([shape], tolerance);
         const mesh = shape.mesh(tolerance, 0.25);
-        const result = {
-          positions: Float32Array.from(mesh.vertices),
-          indices: Uint32Array.from(mesh.triangles),
-        };
-        mesh.dispose?.();
-        return result;
+        try {
+          return {
+            positions: Float32Array.from(mesh.vertices),
+            indices: Uint32Array.from(mesh.triangles),
+            ...curvePreview(shape.edges({ seams: true }), tolerance),
+            inferEdges: false,
+          };
+        } finally {
+          mesh.dispose?.();
+        }
       },
     };
   }

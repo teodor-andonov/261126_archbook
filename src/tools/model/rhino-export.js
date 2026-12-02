@@ -234,6 +234,26 @@ function writeUserText(attributes, value, prefix = '') {
 export async function exportRhino(entries, unit, upAxis) {
   const [{ oc, replicad }, rhino] = await Promise.all([openCascade(), rhinoModule()]);
   const document = new rhino.File3dm();
+  const layers = document.layers;
+  const layerIndexes = new Map();
+  function layerIndex(path) {
+    const segments = path.split('::').filter(Boolean);
+    let parent;
+    let key = '';
+    for (const name of segments) {
+      key = key ? key + '::' + name : name;
+      if (!layerIndexes.has(key)) {
+        const color = { r: 0, g: 0, b: 0, a: 255 };
+        const index = parent ? layers.addLayer(name, color, parent.id) : layers.addLayer(name, color);
+        if (index < 0) throw new Error('Could not create Rhino layer ' + key);
+        const saved = layers.findIndex(index);
+        try { layerIndexes.set(key, { index, id: saved.id }); }
+        finally { saved.delete(); }
+      }
+      parent = layerIndexes.get(key);
+    }
+    return parent?.index;
+  }
   const failures = [];
   let exportedCount = 0;
   try {
@@ -256,6 +276,8 @@ export async function exportRhino(entries, unit, upAxis) {
         }
         const attributes = own(new rhino.ObjectAttributes());
         attributes.name = record.name ?? record.id;
+        const index = typeof record.layer === 'string' ? layerIndex(record.layer) : undefined;
+        if (index !== undefined) attributes.layerIndex = index;
         writeUserText(attributes, record);
         const objects = own(document.objects);
         const objectId = faces.length ? objects.addBrep(geometry, attributes) : objects.addCurve(geometry, attributes);
