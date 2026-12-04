@@ -5,5 +5,4 @@ playwright-report/
 test-results/
 output/
 .playwright-cli/
-demos/
 scratchpad.md

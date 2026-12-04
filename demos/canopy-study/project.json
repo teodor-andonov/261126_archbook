@@ -1,8 +1,0 @@
-{
-  "schemaVersion": 1,
-  "id": "canopy-review",
-  "name": "Canopy Study",
-  "units": "mm",
-  "upAxis": "Z",
-  "defaultViewId": "canopy-review:working-view"
-}
